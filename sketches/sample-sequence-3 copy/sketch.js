@@ -36,7 +36,6 @@ const sample = (c, n) =>
 
 const three = curves.flatMap(c => sample(c, 300))
 
-// Лента
 function ribbon(from, to) {
   const dx = to.x - from.x, dy = to.y - from.y
   const len = Math.hypot(dx, dy)
@@ -50,7 +49,6 @@ function ribbon(from, to) {
   ], Math.ceil(len * 2))
 }
 
-// Равномерное распределение точек
 function resample(pts) {
   return pts.reduce((out, p) => {
     const q = out[out.length - 1]
@@ -59,7 +57,6 @@ function resample(pts) {
   }, [])
 }
 
-// Координаты курсора
 const pos = e => {
   const r = canvas.getBoundingClientRect()
   return {
@@ -87,7 +84,6 @@ const stop = () => drawing = false
 canvas.addEventListener("pointerup", stop)
 canvas.addEventListener("pointercancel", stop)
 
-// Отрисовка
 function dot(p) {
   ctx.beginPath()
   ctx.arc(p.x, p.y, WIDTH / 2, 0, Math.PI * 2)
@@ -109,7 +105,12 @@ run(() => {
   last = now
 
   ctx.clearRect(0, 0, canvas.width, canvas.height)
-  ctx.fillStyle = ctx.strokeStyle = "black"
+
+  ctx.fillStyle = "#black"
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+
+  ctx.fillStyle = ctx.strokeStyle = "white"
+
   ctx.lineWidth = WIDTH
   ctx.lineCap = ctx.lineJoin = "round"
 
