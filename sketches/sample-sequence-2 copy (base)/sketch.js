@@ -4,18 +4,15 @@ import { createEngine } from "countdown-engine"
 const { renderer, input, math, run } = createEngine()
 const { ctx, canvas } = renderer
 
-// SETTINGS
 const GAP = 18
 const SPEED = 0.075
 const START_DISTANCE = 450
 const FULL_DISTANCE = 80
 const RADIUS = 3
 
-// PARTICLES
 let particles = []
 let numberPoints = []
 
-// CREATE NUMBER
 function createNumber() {
   const tempCanvas = document.createElement("canvas")
   const tempCtx = tempCanvas.getContext("2d")
@@ -52,12 +49,6 @@ function createNumber() {
   }
 }
 
-
-
-
-
-
-
 function createParticles() {
   particles = []
 
@@ -66,12 +57,10 @@ function createParticles() {
 
   const count = numberPoints.length
 
-  // Calculate grid dimensions
   const rows = Math.max(2, Math.round(
     Math.sqrt(count * height / width)
   ))
 
-  // Distribute particles evenly between rows
   for (let row = 0; row < rows; row++) {
 
     const start = Math.floor(row * count / rows)
@@ -83,13 +72,11 @@ function createParticles() {
 
       const i = start + col
 
-      // Stretch each row across the full width
       const homeX =
         rowCount > 1
           ? col / (rowCount - 1) * width
           : width / 2
 
-      // Stretch all rows across the full height
       const homeY =
         row / (rows - 1) * height
 
@@ -109,36 +96,24 @@ function createParticles() {
   }
 }
 
-
-
-
-
-
-
-// RESIZE
 function resize() {
   createNumber()
   createParticles()
 }
 
-// INITIALIZE
 resize()
 
-// ANIMATION
-function update(dt) {
 
+function update(dt) {
   const width = canvas.width
   const height = canvas.height
 
-  // BACKGROUND
   ctx.fillStyle = "black"
   ctx.fillRect(0, 0, width, height)
 
-  // MOUSE POSITION
   const mouseX = input.getX()
   const mouseY = input.getY()
 
-  // CENTER
   const centerX = width / 2
   const centerY = height / 2
 
@@ -147,7 +122,6 @@ function update(dt) {
 
   const distance = Math.sqrt(dx * dx + dy * dy)
 
-  // ASSEMBLY PROGRESS
   let progress = 0
 
   if (input.hasStarted()) {
@@ -161,10 +135,8 @@ function update(dt) {
     )
   }
 
-  // FRAME-RATE INDEPENDENT SPEED
   const speed = 1 - Math.pow(1 - SPEED, dt * 60)
 
-  // DRAW PARTICLES
   ctx.fillStyle = "white"
 
   for (const p of particles) {
@@ -186,5 +158,4 @@ function update(dt) {
   }
 }
 
-// START ENGINE
 run(update)
