@@ -7,8 +7,8 @@ let centerX = 0
 let centerY = 0
 let shapeSize = 0
 
-const totalPoints = 9
-let visiblePoints = 1
+const totalPoints = 7
+let visiblePoints = 0
 
 let isDrawing = false
 let connectedPoints = []
@@ -16,20 +16,23 @@ let mouseX = 0
 let mouseY = 0
 let isPullingBack = false
 let isRetracting = false
-let isFinished = false
 
 const retractSpeed = 0.12
 
 let wasPressed = false
 
 const curveForwardDuration = 1.4
-const curveTension = 0.22
+const curveTension = 0.2
+const cornerPoint = 5
+const cornerTension = 0.3
 let curveProgress = 0
 let curveAmount = 0
 
 const pathSamplesPerSegment = 64
 let storedPath = null
 let pathEnd = 0
+
+let showStartPoint = false
 
 function degreesToRadians(degrees) {
   return degrees * Math.PI / 180
@@ -53,8 +56,10 @@ function mix(start, end, amount) {
   return start + (end - start) * amount
 }
 
+const topAngles = [200, 245, 290, 335, 405]
+
 function getTopCurvePoint(pointNumber) {
-  const angle = 200 + pointNumber * 45
+  const angle = topAngles[pointNumber]
   const radians = degreesToRadians(angle)
 
   return {
@@ -68,22 +73,13 @@ function getTwoPoint(pointNumber) {
   const bottomRightX = centerX + shapeSize
   const bottomY = centerY + shapeSize * 2
 
-  if (pointNumber <= 5) {
+  if (pointNumber <= 4) {
     return getTopCurvePoint(pointNumber)
   }
 
-  if (pointNumber === 6) {
-    const endOfCurve = getTopCurvePoint(5)
-
+  if (pointNumber === 5) {
     return {
-      x: mix(endOfCurve.x, bottomLeftX, 0.5),
-      y: mix(endOfCurve.y, bottomY, 0.5)
-    }
-  }
-
-  if (pointNumber === 7) {
-    return {
-      x: bottomLeftX,
+      x: bottomLeftX + shapeSize * 0.2,
       y: bottomY
     }
   }
@@ -129,27 +125,63 @@ function hideDotsWhilePullingBack() {
   visiblePoints = Math.max(1, connectedPoints.length - 1)
 }
 
-function hideStartDot() {
-  visiblePoints = 0
-  isFinished = true
+function resetAnimation() {
+  connectedPoints = []
+
   isDrawing = false
+  isPullingBack = false
+  isRetracting = false
+
+  visiblePoints = 0
+  showStartPoint = false
+
+  clearStoredPath()
 }
 
-function getSegmentControls(p0, p1, p2, p3, amount) {
+function hideStartDot() {
+  resetAnimation()
+}
+
+function getTangent(points, i, amount) {
+  if (i === cornerPoint && i < points.length - 1) {
+    return {
+      x: (points[i + 1].x - points[i].x) * cornerTension * amount,
+      y: 0
+    }
+  }
+
   const k = curveTension * amount
+  const a = points[i - 1] || points[i]
+  const b = points[i + 1] || points[i]
 
   return {
-    c1x: p1.x + (p2.x - p0.x) * k,
-    c1y: p1.y + (p2.y - p0.y) * k,
-    c2x: p2.x - (p3.x - p1.x) * k,
-    c2y: p2.y - (p3.y - p1.y) * k
+    x: (b.x - a.x) * k,
+    y: (b.y - a.y) * k
   }
 }
 
-function curveSegmentTo(p0, p1, p2, p3, amount) {
-  const c = getSegmentControls(p0, p1, p2, p3, amount)
+// controls for the segment from points[i - 1] to points[i]
+function getSegmentControls(points, i, amount) {
+  const p1 = points[i - 1]
+  const p2 = points[i]
+  const t1 = getTangent(points, i - 1, amount)
+  const t2 = getTangent(points, i, amount)
 
-  ctx.bezierCurveTo(c.c1x, c.c1y, c.c2x, c.c2y, p2.x, p2.y)
+  return {
+    c1x: p1.x + t1.x,
+    c1y: p1.y + t1.y,
+    c2x: p2.x - t2.x,
+    c2y: p2.y - t2.y
+  }
+}
+
+function curveSegmentTo(points, i, amount) {
+  const c = getSegmentControls(points, i, amount)
+
+  ctx.bezierCurveTo(
+    c.c1x, c.c1y, c.c2x, c.c2y,
+    points[i].x, points[i].y
+  )
 }
 
 function buildStoredPath(amount) {
@@ -166,12 +198,10 @@ function buildStoredPath(amount) {
   let total = 0
 
   for (let i = 1; i < points.length; i++) {
-    const p0 = points[i - 2] || points[i - 1]
     const p1 = points[i - 1]
     const p2 = points[i]
-    const p3 = points[i + 1] || points[i]
 
-    const c = getSegmentControls(p0, p1, p2, p3, amount)
+    const c = getSegmentControls(points, i, amount)
 
     for (let s = 1; s <= pathSamplesPerSegment; s++) {
       const t = s / pathSamplesPerSegment
@@ -416,14 +446,7 @@ function retractAlongStoredPath() {
 }
 
 function finishStoredRetraction() {
-  connectedPoints = []
-
-  isPullingBack = false
-  isRetracting = false
-
   hideStartDot()
-
-  clearStoredPath()
 }
 
 function updateRetracting() {
@@ -466,17 +489,12 @@ function updateRetracting() {
   hideDotsWhilePullingBack()
 
   if (connectedPoints.length === 1 && isPullingBack) {
-    connectedPoints = []
-
-    isPullingBack = false
-    isRetracting = false
-
     hideStartDot()
   }
 }
 
 function easeOutBack(t) {
-  const c1 = 1.2
+  const c1 = 0.6
   const c3 = c1 + 1
   const p = t - 1
 
@@ -508,14 +526,18 @@ function updateCurveAmount(dt) {
 }
 
 function drawBackground() {
-  ctx.fillStyle = "black"
+  ctx.fillStyle = "white"
   ctx.fillRect(0, 0, canvas.width, canvas.height)
 }
 
 function drawPoints() {
-  ctx.fillStyle = "white"
+  ctx.fillStyle = "black"
 
   for (let i = 0; i < visiblePoints; i++) {
+    if (i === 0 && !showStartPoint) {
+      continue
+    }
+
     const point = getTwoPoint(i)
 
     ctx.beginPath()
@@ -523,7 +545,7 @@ function drawPoints() {
     ctx.arc(
       point.x,
       point.y,
-      shapeSize * 0.1,
+      shapeSize * 0.2,
       0,
       Math.PI * 2
     )
@@ -564,7 +586,7 @@ function drawLine() {
     return
   }
 
-  ctx.strokeStyle = "white"
+  ctx.strokeStyle = "black"
   ctx.lineWidth = shapeSize * 0.4
   ctx.lineCap = "round"
   ctx.lineJoin = "round"
@@ -595,12 +617,7 @@ function drawLine() {
     }
 
     if (curveAmount > 0.0001) {
-      const p0 = points[i - 2] || points[i - 1]
-      const p1 = points[i - 1]
-      const p2 = points[i]
-      const p3 = points[i + 1] || points[i]
-
-      curveSegmentTo(p0, p1, p2, p3, curveAmount)
+      curveSegmentTo(points, i, curveAmount)
     } else {
       ctx.lineTo(points[i].x, points[i].y)
     }
@@ -618,7 +635,19 @@ function drawLine() {
 }
 
 function pressMouse(x, y) {
-  if (isFinished) {
+  /*if (!showStartPoint) {
+    showStartPoint = true
+    visiblePoints = 1
+    return
+  }*/
+  if (!showStartPoint) {
+    showStartPoint = true
+
+    connectedPoints = [0]
+    visiblePoints = Math.min(2, totalPoints)
+    isPullingBack = false
+
+    startDrawing(x, y)
     return
   }
 
@@ -633,9 +662,7 @@ function pressMouse(x, y) {
     ) {
       isPullingBack = true
       startDrawing(x, y)
-
       createStoredPath()
-
       hideDotsWhilePullingBack()
     }
 
@@ -650,7 +677,6 @@ function pressMouse(x, y) {
     }
 
     connectedPoints = [startPoint]
-
     visiblePoints = Math.min(2, totalPoints)
     isPullingBack = false
 
@@ -684,11 +710,6 @@ function releaseMouse() {
 }
 
 function handleInput() {
-  if (isFinished) {
-    wasPressed = input.isPressed()
-    return
-  }
-
   const isPressed = input.isPressed()
 
   if (isPressed && !wasPressed) {
