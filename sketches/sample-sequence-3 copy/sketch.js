@@ -1,4 +1,3 @@
-
 import { createEngine } from "countdown-engine"
 
 const { renderer, run } = createEngine()

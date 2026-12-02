@@ -10,7 +10,7 @@ window.addEventListener('load', () => {
 
   document.body.style.margin = '0';
   document.body.style.overflow = 'hidden';
-  document.body.style.background = '#111';
+  document.body.style.background = '#000000';
 
   canvas.style.display = 'block';
 

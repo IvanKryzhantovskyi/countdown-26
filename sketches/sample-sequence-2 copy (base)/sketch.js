@@ -4,11 +4,11 @@ import { createEngine } from "countdown-engine"
 const { renderer, input, math, run } = createEngine()
 const { ctx, canvas } = renderer
 
-const GAP = 18
+const GAP = 50
 const SPEED = 0.075
 const START_DISTANCE = 450
 const FULL_DISTANCE = 80
-const RADIUS = 3
+const RADIUS = 30
 
 let particles = []
 let numberPoints = []
