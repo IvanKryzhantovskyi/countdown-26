@@ -121,7 +121,7 @@ window.addEventListener('load', () => {
       ctx.fillStyle = gradient;
 
       ctx.fillText(
-        '2',
+        '3',
         this.canvasWidth / 2,
         this.canvasHeight / 2
       );
