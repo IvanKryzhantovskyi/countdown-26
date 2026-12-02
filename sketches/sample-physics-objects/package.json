@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix ../.. run dev"
+  },
+  "dependencies": {
+    "countdown-engine": "*",
+    "countdown-utils": "*"
+  }
+}
