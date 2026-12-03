@@ -1,7 +1,11 @@
 import { createEngine } from "countdown-engine"
 
-const { renderer, input, run, finish } = createEngine()
+const { renderer, input, run, finish, audio } = createEngine()
 const { ctx, canvas } = renderer
+
+// sounds
+const birthSound = await audio.load("birth.mp3")
+const connectionSound = await audio.load("connection.mp3")
 
 let centerX = 0
 let centerY = 0
@@ -168,7 +172,19 @@ function getSeconds(dt) {
 
 function triggerBubble(pointNumber) {
   bubbleTime[pointNumber] = 0
+
+  connectionSound.play({
+    volume: 1,
+    rate: 1
+  })
+
+  // birth sound
+  birthSound.play({
+    volume: 1,
+    rate: 1
+  })
 }
+
 
 function updateDots(dt) {
   const seconds = getSeconds(dt)
@@ -461,7 +477,13 @@ function updateConnectedPoints(x, y) {
   ) {
     connectedPoints.push(nearPoint)
 
-    // Линия подключилась: точка "булькает", следующая точка рождается
+
+    // connection sound
+    connectionSound.play({
+      volume: 1,
+      rate: 1
+    })
+
     triggerBubble(nearPoint)
 
     visiblePoints = Math.min(
@@ -581,7 +603,6 @@ function updateRetracting() {
   if (connectedPoints.length === 1 && isPullingBack) {
     hideStartDot()
 
-    // Незавершённый рисунок: первая точка родится заново, можно пробовать снова
     scheduleIntro()
   }
 }
