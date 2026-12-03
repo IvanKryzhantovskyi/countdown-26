@@ -1,7 +1,10 @@
 import { createEngine } from "countdown-engine"
 
-const { renderer, input, run, finish } = createEngine()
+const { renderer, input, run, finish, audio } = createEngine()
 const { ctx, canvas } = renderer
+
+const birthSound = await audio.load("birth.mp3")
+const connectionSound = await audio.load("connection.mp3")
 
 let centerX = 0
 let centerY = 0
@@ -32,6 +35,8 @@ const introOvershoot = 1.8 // overshoots and returns
 const restReveal = 0.64 // protrudes from the top
 let introTime = 0
 let introDone = false
+let birthPlayed = false
+const birthSoundReveal = 0.2 // порог появления палочки, подберите на слух
 
 // fell into place
 const placedStiffness = 0.05 // resilience of the fit into place
@@ -146,6 +151,12 @@ function updateIntro(dt) {
 	reveal = restReveal * Math.max(0, easeBirth(t))
 	targetReveal = reveal
 
+	// звук в момент, когда палочка начинает выезжать сверху
+	if (!birthPlayed && reveal >= birthSoundReveal) {
+		birthPlayed = true
+		birthSound.play({ volume: 1, rate: 1 })
+	}
+
 	if (t >= 1) {
 		introDone = true
 		reveal = restReveal
@@ -159,6 +170,9 @@ function placeInCenter() {
 
 	targetProgress = 1
 	targetReveal = 1
+
+	// звук, когда единица встала на место
+	connectionSound.play({ volume: 1, rate: 1 })
 }
 
 function updateTarget(mouseY) {

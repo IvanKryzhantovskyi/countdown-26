@@ -1,7 +1,9 @@
 import { createEngine } from "countdown-engine"
 
-const { renderer, run, finish } = createEngine()
+const { renderer, run, finish, audio } = createEngine()
 const { ctx, canvas } = renderer
+
+const birthSound = await audio.load("birth.mp3")
 
 const WIDTH = 75
 const DRAW_SPEED = 1000
@@ -34,6 +36,8 @@ let cursorActive = false
 let cursorX = 0
 let cursorY = 0
 let dotProgress = 0
+let silentRebirth = false
+
 
 canvas.style.touchAction = "none"
 
@@ -189,7 +193,12 @@ function trackCursor(e) {
 
   if (!cursorActive) {
     cursorActive = true
-    dotProgress = 0
+
+    // курсор зашёл заново: это новое появление, со звуком
+    if (state === "idle") {
+      dotProgress = 0
+      silentRebirth = false
+    }
   }
 }
 
@@ -197,10 +206,17 @@ canvas.addEventListener("pointermove", trackCursor)
 
 canvas.addEventListener("pointerleave", () => {
   cursorActive = false
-  dotProgress = 0
+
+  // сбрасываем точку только когда линии нет
+  if (state === "idle") {
+    dotProgress = 0
+    silentRebirth = false
+  }
 })
 
 canvas.addEventListener("pointerdown", e => {
+
+
   if (held) return
 
   trackCursor(e)
@@ -245,6 +261,7 @@ function reset() {
   state = "idle"
 
   dotProgress = 0
+  silentRebirth = true
 }
 
 // easeOutBack
@@ -267,6 +284,16 @@ function updateDot(dt) {
     state === "active" ||
     (introTime >= INTRO_DELAY && cursorActive)
   ) {
+    if (dotProgress === 0 && !silentRebirth) {
+      const activated = navigator.userActivation
+        ? navigator.userActivation.hasBeenActive
+        : true
+
+      if (activated) {
+        birthSound.play({ volume: 1, rate: 1 })
+      }
+    }
+
     dotProgress = Math.min(1, dotProgress + dt / DOT_BIRTH_DURATION)
   }
 }

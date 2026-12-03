@@ -153,6 +153,8 @@ function resetAnimation() {
     bubbleTime[i] = bubbleDuration
   }
 
+  wasVisible.fill(false)
+
   clearStoredPath()
 }
 
@@ -170,21 +172,11 @@ function getSeconds(dt) {
   return Math.min(Math.max(seconds || 0, 0), 0.1)
 }
 
+const wasVisible = new Array(totalPoints).fill(false)
+
 function triggerBubble(pointNumber) {
   bubbleTime[pointNumber] = 0
-
-  connectionSound.play({
-    volume: 1,
-    rate: 1
-  })
-
-  // birth sound
-  birthSound.play({
-    volume: 1,
-    rate: 1
-  })
 }
-
 
 function updateDots(dt) {
   const seconds = getSeconds(dt)
@@ -199,16 +191,17 @@ function updateDots(dt) {
   }
 
   for (let i = 0; i < totalPoints; i++) {
-    if (i < visiblePoints) {
-      dotProgress[i] = Math.min(
-        1,
-        dotProgress[i] + seconds / dotBirthDuration
-      )
+    const visible = i < visiblePoints
 
-      bubbleTime[i] = Math.min(
-        bubbleDuration,
-        bubbleTime[i] + seconds
-      )
+    // точка только что появилась, играем звук рождения
+    if (visible && !wasVisible[i]) {
+      birthSound.play({ volume: 1, rate: 1 })
+    }
+    wasVisible[i] = visible
+
+    if (visible) {
+      dotProgress[i] = Math.min(1, dotProgress[i] + seconds / dotBirthDuration)
+      bubbleTime[i] = Math.min(bubbleDuration, bubbleTime[i] + seconds)
     } else {
       dotProgress[i] = 0
       bubbleTime[i] = bubbleDuration
@@ -477,12 +470,19 @@ function updateConnectedPoints(x, y) {
   ) {
     connectedPoints.push(nearPoint)
 
-
     // connection sound
     connectionSound.play({
       volume: 1,
       rate: 1
     })
+
+    // когда соединены все точки, добавляем звук появления
+    if (connectedPoints.length === totalPoints) {
+      birthSound.play({
+        volume: 1,
+        rate: 1
+      })
+    }
 
     triggerBubble(nearPoint)
 
