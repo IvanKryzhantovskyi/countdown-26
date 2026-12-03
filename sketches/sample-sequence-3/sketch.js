@@ -4,6 +4,8 @@ const { renderer, run, finish, audio } = createEngine()
 const { ctx, canvas } = renderer
 
 const birthSound = await audio.load("birth.mp3")
+const expandSound = await audio.load("expand.mp3")
+const expandReverseSound = await audio.load("expand_reverse.mp3")
 
 const WIDTH = 75
 const DRAW_SPEED = 1000
@@ -313,13 +315,13 @@ function stroke(pts) {
   ctx.stroke()
 }
 
+
 function update(dt) {
   if (state !== "active") return
 
   if (rolling) {
     tail += ROLL_SPEED * dt
 
-    /*if (tail >= total) reset()*/
 
     // NEXT
     if (tail >= total) {
