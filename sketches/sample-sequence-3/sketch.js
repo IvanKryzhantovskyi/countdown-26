@@ -1,45 +1,319 @@
 import { createEngine } from "countdown-engine"
-import { Spring } from "countdown-utils"
 
-const { renderer, input, math, run, finish, } = createEngine()
+const { renderer, run, finish } = createEngine()
 const { ctx, canvas } = renderer
-run(update)
 
-const spring = new Spring({
-  position: 0,
-  frequency: 2.5,
-  halfLife: 0.05
+const WIDTH = 75
+const DRAW_SPEED = 1000
+const RETRACT_SPEED = 1400
+const ROLL_SPEED = 1400
+const SCALE = 2
+const BEND = 0.35
+const STEP = 3
+const TAIL_RATIO = 1.2
+const MIN_TAIL = WIDTH * 2
+
+let state = "idle"
+let held = false
+let rolling = false
+let activePointer = null
+let points = []
+let cum = []
+let total = 0
+let head = 0
+let tail = 0
+let last = performance.now()
+
+canvas.style.touchAction = "none"
+
+const curves = [
+  [[-90, -130], [10, -210], [145, -170], [110, -75]],
+  [[110, -75], [85, -25], [25, -15], [-15, 0]],
+  [[-15, 0], [85, -25], [155, 65], [100, 140]],
+  [[100, 140], [40, 215], [-65, 175], [-105, 125]]
+]
+
+const bezier = ([a, b, c, d], t) => {
+  const u = 1 - t, A = u ** 3, B = 3 * u * u * t, C = 3 * u * t * t, D = t ** 3
+
+  return {
+    x: A * a[0] + B * b[0] + C * c[0] + D * d[0],
+    y: A * a[1] + B * b[1] + C * c[1] + D * d[1]
+  }
+}
+
+const sample = (c, n) =>
+  Array.from({ length: n }, (_, i) => bezier(c, (i + 1) / n))
+
+function resample(pts) {
+  const out = pts.reduce((acc, p) => {
+    const q = acc[acc.length - 1]
+    if (!q || Math.hypot(p.x - q.x, p.y - q.y) >= STEP) acc.push(p)
+    return acc
+  }, [])
+
+  const lastPoint = pts[pts.length - 1]
+  if (lastPoint && out[out.length - 1] !== lastPoint) out.push(lastPoint)
+
+  return out
+}
+
+function pathLength(pts) {
+  let sum = 0
+  for (let i = 1; i < pts.length; i++) {
+    sum += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+  }
+  return sum
+}
+
+function trimToLength(pts, maxLen) {
+  const out = [pts[0]]
+  let sum = 0
+
+  for (let i = 1; i < pts.length; i++) {
+    const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+
+    if (sum + seg >= maxLen) {
+      const t = seg === 0 ? 0 : (maxLen - sum) / seg
+      out.push({
+        x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t,
+        y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t
+      })
+      return out
+    }
+
+    sum += seg
+    out.push(pts[i])
+  }
+
+  return out
+}
+
+function ribbon(from, to, tangent) {
+  const dx = to.x - from.x, dy = to.y - from.y
+  const len = Math.hypot(dx, dy)
+  const bend = BEND * (Math.random() < 0.5 ? -1 : 1)
+  const tl = Math.hypot(tangent[0], tangent[1]) || 1
+
+  return sample([
+    [from.x, from.y],
+    [from.x + dx * 0.3 - dy * bend, from.y + dy * 0.3 + dx * bend],
+    [to.x - tangent[0] / tl * len * 0.35, to.y - tangent[1] / tl * len * 0.35],
+    [to.x, to.y]
+  ], Math.max(2, Math.ceil(len * 2)))
+}
+
+function buildPath(start) {
+  const cx = canvas.width / 2
+  const cy = canvas.height / 2
+  const abs = c => c.map(([x, y]) => [cx + x * SCALE, cy + y * SCALE])
+
+  const digit = curves.flatMap(c => sample(abs(c), 300))
+
+  const first = abs(curves[0])
+  const tangent = [first[1][0] - first[0][0], first[1][1] - first[0][1]]
+
+  const lead = resample([start, ...ribbon(start, digit[0], tangent)])
+  const leadLength = pathLength(lead)
+  const tailLength = Math.max(MIN_TAIL, leadLength * TAIL_RATIO)
+
+  const body = resample([...lead, ...digit])
+
+  const hook = abs([
+    [-105, 125],
+    [-125, 100],
+    [-110, 75],
+    [-55, 78]
+  ])
+
+  const p0 = hook[3]
+  const dirX = hook[3][0] - hook[2][0]
+  const dirY = hook[3][1] - hook[2][1]
+  const dl = Math.hypot(dirX, dirY) || 1
+  const ux = dirX / dl, uy = dirY / dl
+  const R = tailLength * 1.5
+
+  const sweep = [
+    p0,
+    [p0[0] + ux * R * 0.4, p0[1] + uy * R * 0.4],
+    [p0[0] + R * 0.6, p0[1] + R * 0.3],
+    [p0[0] + R, p0[1] - R * 0.05]
+  ]
+
+  const full = resample([
+    ...sample(hook, 120),
+    ...sample(sweep, 400)
+  ])
+
+  const extension = trimToLength([{ x: body[body.length - 1].x, y: body[body.length - 1].y }, ...full], tailLength).slice(1)
+
+  return [...body, ...extension]
+}
+
+function setPath(pts) {
+  points = pts
+  cum = [0]
+
+  for (let i = 1; i < pts.length; i++) {
+    cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y))
+  }
+
+  total = cum[cum.length - 1]
+}
+
+const pos = e => {
+  const r = canvas.getBoundingClientRect()
+  return {
+    x: (e.clientX - r.left) * canvas.width / r.width,
+    y: (e.clientY - r.top) * canvas.height / r.height
+  }
+}
+
+canvas.addEventListener("pointerdown", e => {
+  if (held) return
+
+  activePointer = e.pointerId
+  try { canvas.setPointerCapture(e.pointerId) } catch (_) { }
+
+  if (state === "idle") {
+    setPath(buildPath(pos(e)))
+    head = 0
+    tail = 0
+    rolling = false
+    state = "active"
+  }
+
+  held = true
 })
 
+function release(e) {
+  if (!held) return
+  if (e && e.pointerId !== activePointer) return
+
+  held = false
+  activePointer = null
+}
+
+canvas.addEventListener("pointerup", release)
+canvas.addEventListener("pointercancel", release)
+canvas.addEventListener("pointerleave", release)
+window.addEventListener("pointerup", release)
+window.addEventListener("pointercancel", release)
+
+function reset() {
+  points = []
+  cum = []
+  total = 0
+  head = 0
+  tail = 0
+  rolling = false
+  held = false
+  activePointer = null
+  state = "idle"
+}
+
+function dot(p) {
+  ctx.beginPath()
+  ctx.arc(p.x, p.y, WIDTH / 2, 0, Math.PI * 2)
+  ctx.fill()
+}
+
+function stroke(pts) {
+  if (!pts.length) return
+
+  ctx.beginPath()
+  ctx.moveTo(pts[0].x, pts[0].y)
+  pts.forEach(p => ctx.lineTo(p.x, p.y))
+  ctx.stroke()
+}
 
 function update(dt) {
+  if (state !== "active") return
 
-  if (input.isPressed()) {
-    spring.target = 0
+  if (rolling) {
+    tail += ROLL_SPEED * dt
+
+    /*if (tail >= total) reset()*/
+
+    //NEXT
+    if (tail >= total) {
+      console.log("FINISH")
+
+      state = "finished"
+      points = []
+
+      finish()
+      return
+    }
+
+
+    return
   }
-  else {
-    spring.target = 1
+
+  if (held) {
+    head = Math.min(total, head + DRAW_SPEED * dt)
+
+    if (head >= total) rolling = true
+  } else {
+    head -= RETRACT_SPEED * dt
+
+    if (head <= 0) reset()
+  }
+}
+
+function pointAt(d) {
+  if (d <= 0) return points[0]
+  if (d >= total) return points[points.length - 1]
+
+  let lo = 1, hi = points.length - 1
+
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (cum[mid] >= d) hi = mid
+    else lo = mid + 1
   }
 
-  spring.step(dt)
+  const span = cum[lo] - cum[lo - 1]
+  const f = span === 0 ? 0 : (d - cum[lo - 1]) / span
+  const a = points[lo - 1], b = points[lo]
 
-  const x = canvas.width / 2;
-  const y = canvas.height / 2;
-  const scale = Math.max(spring.position, 0)
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f }
+}
+
+function visiblePoints() {
+  const out = [pointAt(tail)]
+
+  for (let k = 0; k < points.length; k++) {
+    if (cum[k] > tail && cum[k] < head) out.push(points[k])
+  }
+
+  out.push(pointAt(head))
+
+  return out
+}
+
+run(() => {
+  const now = performance.now()
+  const dt = Math.min((now - last) / 1000, 0.05)
+  last = now
+
+  update(dt)
 
   ctx.fillStyle = "white"
   ctx.fillRect(0, 0, canvas.width, canvas.height)
 
-  ctx.fillStyle = "black"
-  ctx.textBaseline = "middle"
-  ctx.font = `${canvas.height}px Helvetica Neue, Helvetica , bold`
-  ctx.textAlign = "center"
-  ctx.translate(x, y)
-  ctx.scale(scale, scale)
-  ctx.fillText("3", 0, 0)
+  if (state !== "active") return
 
-  if (scale <= 0) {
-    finish()
+  if (points.length === 0) return
+
+  ctx.fillStyle = ctx.strokeStyle = "black"
+  ctx.lineWidth = WIDTH
+  ctx.lineCap = ctx.lineJoin = "round"
+
+  const visible = visiblePoints()
+
+  if (visible.length > 0) {
+    dot(visible[0])
+    stroke(visible)
   }
-
-}
+})
