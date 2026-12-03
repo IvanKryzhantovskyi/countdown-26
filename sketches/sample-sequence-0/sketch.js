@@ -33,6 +33,7 @@ const ZERO_RY = 1.75
 const ZERO_STROKE = 0.5
 
 // Timing (seconds)
+const INTRO_DELAY = 0.3
 const INTRO_TIME = 1.6
 const VANISH_TIME = 0.9
 const OPEN_OMEGA = 2.2
@@ -51,6 +52,11 @@ const TILT_X = 0.4 // cursor shifts it sideways by up to this (x half width)
 // Motion
 const TRAVEL_SPEED = 0.42 // depth units per second at full energy
 const SPIN_SPEED = 0.28 // rad/s at full energy
+
+
+
+
+let introClock = 0
 
 /* ---------- palette ------------------------------------------------------ */
 
@@ -315,7 +321,11 @@ window.addEventListener("blur", () => release())
 /* ---------- simulation --------------------------------------------------- */
 
 function step(dt) {
-  appear = Math.min(1, appear + (dt * (held ? 3.5 : 1)) / INTRO_TIME)
+  introClock += dt
+
+  if (introClock >= INTRO_DELAY) {
+    appear = Math.min(1, appear + (dt * (held ? 3.5 : 1)) / INTRO_TIME)
+  }
 
   // Critically damped spring: ease-in-out, no overshoot, stable if the user
   // presses / releases quickly.

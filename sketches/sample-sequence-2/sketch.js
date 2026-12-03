@@ -8,7 +8,7 @@ let centerY = 0
 let shapeSize = 0
 
 const totalPoints = 7
-let visiblePoints = 0
+let visiblePoints = 1
 
 let isDrawing = false
 let connectedPoints = []
@@ -32,7 +32,16 @@ const pathSamplesPerSegment = 64
 let storedPath = null
 let pathEnd = 0
 
-let showStartPoint = false
+// appearance
+const dotBirthDuration = 0.45 // grows from zero to full size
+const dotBirthOvershoot = 1.8 // overshoots its size at birth
+const bubbleDuration = 0.7 // duration of the bubbling effect
+const bubbleAmplitude = 0.9 // the bubble expands
+const introDelay = 0.6 // pause before the first point appears
+
+const dotProgress = new Array(totalPoints).fill(0)
+const bubbleTime = new Array(totalPoints).fill(bubbleDuration)
+let introTimer = 0
 
 function degreesToRadians(degrees) {
   return degrees * Math.PI / 180
@@ -108,6 +117,7 @@ function getDistanceToPoint(x, y, pointNumber) {
 function findPointNearMouse(x, y) {
   for (let i = 0; i < visiblePoints; i++) {
     if (
+      dotProgress[i] > 0.35 &&
       getDistanceToPoint(x, y, i) < getSnapDistance()
     ) {
       return i
@@ -133,13 +143,88 @@ function resetAnimation() {
   isRetracting = false
 
   visiblePoints = 0
-  showStartPoint = false
+
+  for (let i = 0; i < totalPoints; i++) {
+    dotProgress[i] = 0
+    bubbleTime[i] = bubbleDuration
+  }
 
   clearStoredPath()
 }
 
 function hideStartDot() {
   resetAnimation()
+}
+
+function scheduleIntro() {
+  introTimer = introDelay
+}
+
+function getSeconds(dt) {
+  const seconds = dt > 1 ? dt / 1000 : dt
+
+  return Math.min(Math.max(seconds || 0, 0), 0.1)
+}
+
+function triggerBubble(pointNumber) {
+  bubbleTime[pointNumber] = 0
+}
+
+function updateDots(dt) {
+  const seconds = getSeconds(dt)
+
+  if (introTimer > 0) {
+    introTimer -= seconds
+
+    if (introTimer <= 0) {
+      introTimer = 0
+      visiblePoints = 1
+    }
+  }
+
+  for (let i = 0; i < totalPoints; i++) {
+    if (i < visiblePoints) {
+      dotProgress[i] = Math.min(
+        1,
+        dotProgress[i] + seconds / dotBirthDuration
+      )
+
+      bubbleTime[i] = Math.min(
+        bubbleDuration,
+        bubbleTime[i] + seconds
+      )
+    } else {
+      dotProgress[i] = 0
+      bubbleTime[i] = bubbleDuration
+    }
+  }
+}
+
+// easeOutBack
+function easeBirth(t) {
+  const c1 = dotBirthOvershoot
+  const c3 = c1 + 1
+  const p = t - 1
+
+  return 1 + c3 * p * p * p + c1 * p * p
+}
+
+// bubble effect
+function getBubble(pointNumber) {
+  const t = bubbleTime[pointNumber] / bubbleDuration
+
+  if (t >= 1) {
+    return 0
+  }
+
+  return Math.exp(-4.5 * t) * Math.sin(t * 16)
+}
+
+function getDotRadius(pointNumber) {
+  const born = Math.max(0, easeBirth(dotProgress[pointNumber]))
+  const bubble = 1 + bubbleAmplitude * getBubble(pointNumber)
+
+  return shapeSize * 0.2 * born * bubble
 }
 
 function getTangent(points, i, amount) {
@@ -376,6 +461,9 @@ function updateConnectedPoints(x, y) {
   ) {
     connectedPoints.push(nearPoint)
 
+    // Линия подключилась: точка "булькает", следующая точка рождается
+    triggerBubble(nearPoint)
+
     visiblePoints = Math.min(
       nearPoint + 2,
       totalPoints
@@ -492,6 +580,9 @@ function updateRetracting() {
 
   if (connectedPoints.length === 1 && isPullingBack) {
     hideStartDot()
+
+    // Незавершённый рисунок: первая точка родится заново, можно пробовать снова
+    scheduleIntro()
   }
 }
 
@@ -536,7 +627,9 @@ function drawPoints() {
   ctx.fillStyle = "black"
 
   for (let i = 0; i < visiblePoints; i++) {
-    if (i === 0 && !showStartPoint) {
+    const radius = getDotRadius(i)
+
+    if (radius <= 0) {
       continue
     }
 
@@ -547,7 +640,7 @@ function drawPoints() {
     ctx.arc(
       point.x,
       point.y,
-      shapeSize * 0.2,
+      radius,
       0,
       Math.PI * 2
     )
@@ -637,23 +730,6 @@ function drawLine() {
 }
 
 function pressMouse(x, y) {
-  /*if (!showStartPoint) {
-    showStartPoint = true
-    visiblePoints = 1
-    return
-  }*/
-
-  if (!showStartPoint) {
-    showStartPoint = true
-
-    connectedPoints = [0]
-    visiblePoints = Math.min(2, totalPoints)
-    isPullingBack = false
-
-    startDrawing(x, y)
-    return
-  }
-
   const count = connectedPoints.length
 
   if (count === totalPoints) {
@@ -672,6 +748,7 @@ function pressMouse(x, y) {
     return
   }
 
+  // drawing begins only upon clicking the first point
   const startPoint = findPointNearMouse(x, y)
 
   if (startPoint === 0) {
@@ -682,6 +759,9 @@ function pressMouse(x, y) {
     connectedPoints = [startPoint]
     visiblePoints = Math.min(2, totalPoints)
     isPullingBack = false
+
+    // click on the first point and a second point is born
+    triggerBubble(0)
 
     startDrawing(x, y)
   }
@@ -732,6 +812,7 @@ function update(dt) {
   handleInput()
   updateRetracting()
   updateCurveAmount(dt)
+  updateDots(dt)
 
   drawBackground()
   drawLine()

@@ -22,7 +22,22 @@ let dragStartY = 0
 let isLeaving = false
 let exitOffset = 0
 let exitSpeed = 0
-const exitAcceleration = 0.06
+const exitAcceleration = 0.03 // acceleration
+let hasFinished = false
+
+// appearance
+const introDelay = 0.3
+const introDuration = 0.8 // lowers and springs
+const introOvershoot = 1.8 // overshoots and returns
+const restReveal = 0.64 // protrudes from the top
+let introTime = 0
+let introDone = false
+
+// fell into place
+const placedStiffness = 0.05 // resilience of the fit into place
+const placedDamping = 0.78 // spring (less = faster)
+let isPlaced = false
+let placedVelocity = 0
 
 function resizeCanvas() {
 	centerX = canvas.width / 2
@@ -32,6 +47,21 @@ function resizeCanvas() {
 
 function mix(start, end, amount) {
 	return start + (end - start) * amount
+}
+
+function getSeconds(dt) {
+	const seconds = dt > 1 ? dt / 1000 : dt
+
+	return Math.min(Math.max(seconds || 0, 0), 0.1)
+}
+
+// easeOutBack
+function easeBirth(t) {
+	const c1 = introOvershoot
+	const c3 = c1 + 1
+	const p = t - 1
+
+	return 1 + c3 * p * p * p + c1 * p * p
 }
 
 function getStripPoint(pointNumber) {
@@ -84,6 +114,53 @@ function mouseIsOnStrip(mouseX) {
 	return distanceFromCenter < shapeSize * 1.5
 }
 
+function mouseIsOnTip(mouseX, mouseY) {
+	const tip = getStripPoint(totalPoints - 1)
+
+	return mouseIsOnStrip(mouseX) && mouseY < tip.y + shapeSize
+}
+
+function mouseIsOnOne(mouseX, mouseY) {
+	const oneTop = centerY - shapeSize * 2
+	const oneBottom = oneTop + shapeSize * 4
+
+	return (
+		Math.abs(mouseX - centerX) < shapeSize * 1.2 &&
+		mouseY > oneTop - shapeSize * 0.5 &&
+		mouseY < oneBottom + shapeSize * 0.5
+	)
+}
+
+function updateIntro(dt) {
+	if (introDone) {
+		return
+	}
+
+	introTime += getSeconds(dt)
+
+	const t = Math.min(
+		1,
+		Math.max(0, (introTime - introDelay) / introDuration)
+	)
+
+	reveal = restReveal * Math.max(0, easeBirth(t))
+	targetReveal = reveal
+
+	if (t >= 1) {
+		introDone = true
+		reveal = restReveal
+		targetReveal = restReveal
+	}
+}
+
+function placeInCenter() {
+	isDragging = false
+	isPlaced = true
+
+	targetProgress = 1
+	targetReveal = 1
+}
+
 function updateTarget(mouseY) {
 	const dragNeeded = shapeSize * 3
 	const revealNeeded = shapeSize * 2
@@ -94,24 +171,43 @@ function updateTarget(mouseY) {
 	}
 
 	targetProgress = dragDistance / dragNeeded
-	targetReveal = dragDistance / revealNeeded
 
-	if (targetProgress > 1) {
+	let revealAmount = dragDistance / revealNeeded
+
+	if (revealAmount > 1) {
+		revealAmount = 1
+	}
+
+	targetReveal = mix(restReveal, 1, revealAmount)
+
+	if (targetProgress >= 1) {
 		targetProgress = 1
-	}
 
-	if (targetReveal > 1) {
-		targetReveal = 1
+		placeInCenter()
 	}
+}
+
+function startLeaving() {
+	isLeaving = true
+	exitOffset = 0
+	exitSpeed = 0
 }
 
 function handleInput() {
 	const isPressed = input.isPressed()
 
 	if (isPressed && !wasPressed && !isLeaving) {
-		if (mouseIsOnStrip(input.getX()) && input.getY() < shapeSize * 3) {
+		const x = input.getX()
+		const y = input.getY()
+
+		if (isPlaced) {
+
+			if (mouseIsOnOne(x, y)) {
+				startLeaving()
+			}
+		} else if (introDone && mouseIsOnTip(x, y)) {
 			isDragging = true
-			dragStartY = input.getY()
+			dragStartY = y
 		}
 	}
 
@@ -120,19 +216,38 @@ function handleInput() {
 	}
 
 	if (!isPressed && wasPressed && isDragging) {
+
 		isDragging = false
-		isLeaving = true
-		exitOffset = 0
-		exitSpeed = 0
-		targetProgress = progress // freeze the morph where it is
-		targetReveal = reveal // freeze the reveal where it is
+		targetProgress = 0
+		targetReveal = restReveal
 	}
 
 	wasPressed = isPressed
 }
 
 function updateProgress() {
-	progress += (targetProgress - progress) * easing
+	if (isPlaced) {
+
+		placedVelocity += (1 - progress) * placedStiffness
+		placedVelocity *= placedDamping
+		progress += placedVelocity
+
+		if (
+			Math.abs(1 - progress) < 0.0005 &&
+			Math.abs(placedVelocity) < 0.0005
+		) {
+			progress = 1
+			placedVelocity = 0
+		}
+	} else {
+		const before = progress
+
+		progress += (targetProgress - progress) * easing
+
+
+		placedVelocity = progress - before
+	}
+
 	reveal += (targetReveal - reveal) * easing
 }
 
@@ -144,19 +259,9 @@ function updateExit() {
 	exitSpeed += shapeSize * exitAcceleration
 	exitOffset += exitSpeed
 
-	// fully above the screen: reset to the blank initial state
-	/*if (exitOffset > centerY + shapeSize * 3) {
-		isLeaving = false
-		exitOffset = 0
-		exitSpeed = 0
-		progress = 0
-		targetProgress = 0
-		reveal = 0
-		targetReveal = 0
-	}*/
-
-	//NEXT
-	if (exitOffset > centerY + shapeSize * 3) {
+	// NEXT
+	if (exitOffset > centerY + shapeSize * 3 && !hasFinished) {
+		hasFinished = true
 		finish()
 	}
 }
@@ -193,16 +298,19 @@ function drawShape() {
 
 function update(dt) {
 	handleInput()
+	updateIntro(dt)
 	updateProgress()
 	updateExit()
 	drawBackground()
 
-	if (isDragging || isLeaving) {
-		ctx.save()
-		ctx.translate(0, -exitOffset)
-		drawShape()
-		ctx.restore()
+	if (reveal <= 0.001 && !isDragging && !isLeaving) {
+		return
 	}
+
+	ctx.save()
+	ctx.translate(0, -exitOffset)
+	drawShape()
+	ctx.restore()
 }
 
 window.addEventListener("resize", resizeCanvas)

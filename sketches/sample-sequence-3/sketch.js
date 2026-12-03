@@ -13,6 +13,12 @@ const STEP = 3
 const TAIL_RATIO = 1.2
 const MIN_TAIL = WIDTH * 2
 
+const INTRO_DELAY = 1
+let introTime = 0
+
+const DOT_BIRTH_DURATION = 0.45 // from zero to full size
+const DOT_BIRTH_OVERSHOOT = 1.8 // overshoots the size
+
 let state = "idle"
 let held = false
 let rolling = false
@@ -23,6 +29,11 @@ let total = 0
 let head = 0
 let tail = 0
 let last = performance.now()
+
+let cursorActive = false
+let cursorX = 0
+let cursorY = 0
+let dotProgress = 0
 
 canvas.style.touchAction = "none"
 
@@ -169,8 +180,30 @@ const pos = e => {
   }
 }
 
+// store the cursor position
+function trackCursor(e) {
+  const p = pos(e)
+
+  cursorX = p.x
+  cursorY = p.y
+
+  if (!cursorActive) {
+    cursorActive = true
+    dotProgress = 0
+  }
+}
+
+canvas.addEventListener("pointermove", trackCursor)
+
+canvas.addEventListener("pointerleave", () => {
+  cursorActive = false
+  dotProgress = 0
+})
+
 canvas.addEventListener("pointerdown", e => {
   if (held) return
+
+  trackCursor(e)
 
   activePointer = e.pointerId
   try { canvas.setPointerCapture(e.pointerId) } catch (_) { }
@@ -210,11 +243,37 @@ function reset() {
   held = false
   activePointer = null
   state = "idle"
+
+  dotProgress = 0
 }
 
-function dot(p) {
+// easeOutBack
+function easeBirth(t) {
+  const c1 = DOT_BIRTH_OVERSHOOT
+  const c3 = c1 + 1
+  const p = t - 1
+
+  return 1 + c3 * p * p * p + c1 * p * p
+}
+
+function getDotScale() {
+  return Math.max(0, easeBirth(dotProgress))
+}
+
+function updateDot(dt) {
+  introTime += dt
+
+  if (
+    state === "active" ||
+    (introTime >= INTRO_DELAY && cursorActive)
+  ) {
+    dotProgress = Math.min(1, dotProgress + dt / DOT_BIRTH_DURATION)
+  }
+}
+
+function dot(p, radius = WIDTH / 2) {
   ctx.beginPath()
-  ctx.arc(p.x, p.y, WIDTH / 2, 0, Math.PI * 2)
+  ctx.arc(p.x, p.y, radius, 0, Math.PI * 2)
   ctx.fill()
 }
 
@@ -235,7 +294,7 @@ function update(dt) {
 
     /*if (tail >= total) reset()*/
 
-    //NEXT
+    // NEXT
     if (tail >= total) {
       console.log("FINISH")
 
@@ -245,7 +304,6 @@ function update(dt) {
       finish()
       return
     }
-
 
     return
   }
@@ -298,22 +356,36 @@ run(() => {
   last = now
 
   update(dt)
+  updateDot(dt)
 
   ctx.fillStyle = "white"
   ctx.fillRect(0, 0, canvas.width, canvas.height)
+
+  // before the click a point is created and follows the cursor
+  if (state === "idle") {
+    if (cursorActive) {
+      ctx.fillStyle = "black"
+      dot({ x: cursorX, y: cursorY }, WIDTH / 2 * getDotScale())
+    }
+
+    return
+  }
 
   if (state !== "active") return
 
   if (points.length === 0) return
 
+  // click while the dot is still growing, it expands to its full size
+  const scale = getDotScale()
+
   ctx.fillStyle = ctx.strokeStyle = "black"
-  ctx.lineWidth = WIDTH
+  ctx.lineWidth = Math.max(0.01, WIDTH * scale)
   ctx.lineCap = ctx.lineJoin = "round"
 
   const visible = visiblePoints()
 
   if (visible.length > 0) {
-    dot(visible[0])
+    dot(visible[0], WIDTH / 2 * scale)
     stroke(visible)
   }
 })
