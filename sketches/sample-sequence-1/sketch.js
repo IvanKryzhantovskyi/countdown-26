@@ -5,6 +5,10 @@ const { ctx, canvas } = renderer
 
 const birthSound = await audio.load("birth.mp3")
 const connectionSound = await audio.load("connection.mp3")
+const whooshSound = await audio.load("whoosh.mp3")
+
+const finishDelay = 0.4 // пауза в секундах после ухода за экран
+let finishWait = 0
 
 let centerX = 0
 let centerY = 0
@@ -205,6 +209,9 @@ function startLeaving() {
 	isLeaving = true
 	exitOffset = 0
 	exitSpeed = 0
+
+	// звук, когда единица улетает вверх/вниз
+	whooshSound.play({ volume: 0.3, rate: 1 })
 }
 
 function handleInput() {
@@ -265,16 +272,23 @@ function updateProgress() {
 	reveal += (targetReveal - reveal) * easing
 }
 
-function updateExit() {
+function updateExit(dt) {
 	if (!isLeaving) {
 		return
 	}
 
-	exitSpeed += shapeSize * exitAcceleration
-	exitOffset += exitSpeed
+	const outOfScreen = centerY + shapeSize * 3
 
-	// NEXT
-	if (exitOffset > centerY + shapeSize * 3 && !hasFinished) {
+	if (exitOffset < outOfScreen) {
+		exitSpeed += shapeSize * exitAcceleration
+		exitOffset += exitSpeed
+		return
+	}
+
+	// единица уже за экраном, ждём перед переходом
+	finishWait += getSeconds(dt)
+
+	if (finishWait >= finishDelay && !hasFinished) {
 		hasFinished = true
 		finish()
 	}
@@ -314,7 +328,7 @@ function update(dt) {
 	handleInput()
 	updateIntro(dt)
 	updateProgress()
-	updateExit()
+	updateExit(dt)
 	drawBackground()
 
 	if (reveal <= 0.001 && !isDragging && !isLeaving) {

@@ -1,7 +1,66 @@
 import { createEngine } from "countdown-engine"
 
-const { renderer, run, finish } = createEngine()
+const { renderer, run, finish, audio } = createEngine()
 const { ctx, canvas } = renderer
+
+const birthSound = await audio.load("birth.mp3")
+
+/* ---------- sound: expand via Web Audio API (loop + soft stop) ----------- */
+
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)()
+
+async function loadBuffer(url) {
+  const res = await fetch(url)
+  return audioCtx.decodeAudioData(await res.arrayBuffer())
+}
+
+const expandBuffer = await loadBuffer("expand.mp3")
+
+// какой участок файла крутить по кругу (в секундах), подставьте свои значения
+const LOOP_START = 0.5
+const LOOP_END = 1.5
+const FADE = 0.03 // короткое затухание, чтобы не было щелчка при остановке
+const EXPAND_VOLUME = 0.3 // громкость expand (0 = тишина, 1 = как в файле)
+const EXPAND_DELAY = 0.25 // через сколько после birth начинается expand
+
+let current = null
+
+function stopSounds() {
+  if (!current) return
+
+  const { src, gain } = current
+  const t = audioCtx.currentTime
+
+  gain.gain.cancelScheduledValues(t)
+  gain.gain.setValueAtTime(gain.gain.value, t)
+  gain.gain.linearRampToValueAtTime(0, t + FADE)
+  src.stop(t + FADE)
+
+  current = null
+}
+
+function playExpand(volume = 1) {
+  stopSounds()
+
+  if (audioCtx.state === "suspended") audioCtx.resume()
+
+  const src = audioCtx.createBufferSource()
+  const gain = audioCtx.createGain()
+  const t = audioCtx.currentTime
+
+  src.buffer = expandBuffer
+  src.loop = true
+  src.loopStart = Math.min(LOOP_START, expandBuffer.duration)
+  src.loopEnd = Math.min(LOOP_END, expandBuffer.duration)
+
+  gain.gain.setValueAtTime(0, t)
+  gain.gain.linearRampToValueAtTime(volume, t + FADE)
+
+  src.connect(gain).connect(audioCtx.destination)
+  src.start(0)
+
+  current = { src, gain }
+}
 
 /* ==========================================================================
    ZERO / WAVY TUNNEL
@@ -128,6 +187,11 @@ let open = 0
 let openVel = 0
 let energy = 0
 
+// sound flags
+let birthPlayed = false
+let expandStarted = false
+let expandStopped = false
+
 let travel = 0 // camera position along the tunnel (world depth)
 let exitTime = 0
 let exitK = 0 // 0 -> 1 eased progress of the exit
@@ -245,6 +309,29 @@ window.addEventListener("blur", () => release())
 function step(dt) {
   introClock += dt
 
+  // birth: the zero starts to appear
+  if (!birthPlayed && introClock >= INTRO_DELAY) {
+    const activated = navigator.userActivation
+      ? navigator.userActivation.hasBeenActive
+      : true
+
+    birthPlayed = true
+
+    if (activated) birthSound.play({ volume: 1, rate: 1 })
+  }
+
+  // expand: while the zero is being drawn
+  if (!expandStarted && introClock >= INTRO_DELAY + EXPAND_DELAY) {
+    expandStarted = true
+    playExpand(EXPAND_VOLUME)
+  }
+
+  // the zero is fully drawn (the stroke reaches its end at appear = 0.85)
+  if (expandStarted && !expandStopped && appear >= 0.85) {
+    expandStopped = true
+    stopSounds()
+  }
+
   if (introClock >= INTRO_DELAY) {
     appear = Math.min(1, appear + (dt * (held ? 3.5 : 1)) / INTRO_TIME)
   }
@@ -285,6 +372,7 @@ function step(dt) {
   // Out of the zero: the opening has covered the whole screen
   if (exiting && (coverDone || exitK >= 1) && !finished) {
     finished = true
+    stopSounds()
     console.log("FINISH 0")
     finish()
   }

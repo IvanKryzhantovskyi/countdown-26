@@ -53,6 +53,8 @@ const expandReverseBuffer = await loadBuffer("expand_reverse.mp3")
 const LOOP_START = 0.5
 const LOOP_END = 1.5
 const FADE = 0.03 // короткое затухание, чтобы не было щелчка при остановке
+const EXPAND_VOLUME = 0.3        // громкость expand (0 = тишина, 1 = как в файле)
+const EXPAND_REVERSE_VOLUME = 0.3 // громкость expand_reverse
 
 let current = null
 
@@ -70,7 +72,7 @@ function stopSounds() {
   current = null
 }
 
-function switchSound(buffer) {
+function switchSound(buffer, volume = 1) {
   stopSounds()
 
   if (audioCtx.state === "suspended") audioCtx.resume()
@@ -85,7 +87,7 @@ function switchSound(buffer) {
   src.loopEnd = Math.min(LOOP_END, buffer.duration)
 
   gain.gain.setValueAtTime(0, t)
-  gain.gain.linearRampToValueAtTime(1, t + FADE)
+  gain.gain.linearRampToValueAtTime(volume, t + FADE)
 
   src.connect(gain).connect(audioCtx.destination)
   src.start(0)
@@ -287,7 +289,7 @@ canvas.addEventListener("pointerdown", e => {
   held = true
 
   // лента заполняется: играем expand
-  if (state === "active" && !rolling) switchSound(expandBuffer)
+  if (state === "active" && !rolling) switchSound(expandBuffer, EXPAND_VOLUME)
 })
 
 function release(e) {
@@ -298,7 +300,7 @@ function release(e) {
   activePointer = null
 
   // лента начала сворачиваться: переключаемся на expand_reverse
-  if (state === "active" && !rolling) switchSound(expandReverseBuffer)
+  if (state === "active" && !rolling) switchSound(expandReverseBuffer, EXPAND_REVERSE_VOLUME)
 }
 
 canvas.addEventListener("pointerup", release)
@@ -402,7 +404,7 @@ function update(dt) {
     if (head >= total) {
       // лента заполнилась и сворачивается сама: играем expand_reverse
       rolling = true
-      switchSound(expandReverseBuffer)
+      switchSound(expandReverseBuffer, EXPAND_REVERSE_VOLUME)
     }
   } else {
     head -= RETRACT_SPEED * dt

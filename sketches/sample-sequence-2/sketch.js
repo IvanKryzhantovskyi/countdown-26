@@ -7,6 +7,60 @@ const { ctx, canvas } = renderer
 const birthSound = await audio.load("birth.mp3")
 const connectionSound = await audio.load("connection.mp3")
 
+// --- звук сворачивания двойки: цикл + мгновенная остановка (Web Audio API) ---
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)()
+
+async function loadBuffer(url) {
+  const res = await fetch(url)
+  return audioCtx.decodeAudioData(await res.arrayBuffer())
+}
+
+const expandReverseBuffer = await loadBuffer("expand_reverse.mp3")
+
+const EXPAND_REVERSE_VOLUME = 0.3
+const LOOP_START = 0.5 // участок файла, который крутится по кругу (сек)
+const LOOP_END = 1.5
+const FADE = 0.03
+
+let current = null
+
+function stopSounds() {
+  if (!current) return
+
+  const { src, gain } = current
+  const t = audioCtx.currentTime
+
+  gain.gain.cancelScheduledValues(t)
+  gain.gain.setValueAtTime(gain.gain.value, t)
+  gain.gain.linearRampToValueAtTime(0, t + FADE)
+  src.stop(t + FADE)
+
+  current = null
+}
+
+function playExpandReverse() {
+  stopSounds()
+
+  if (audioCtx.state === "suspended") audioCtx.resume()
+
+  const src = audioCtx.createBufferSource()
+  const gain = audioCtx.createGain()
+  const t = audioCtx.currentTime
+
+  src.buffer = expandReverseBuffer
+  src.loop = true
+  src.loopStart = Math.min(LOOP_START, expandReverseBuffer.duration)
+  src.loopEnd = Math.min(LOOP_END, expandReverseBuffer.duration)
+
+  gain.gain.setValueAtTime(0, t)
+  gain.gain.linearRampToValueAtTime(EXPAND_REVERSE_VOLUME, t + FADE)
+
+  src.connect(gain).connect(audioCtx.destination)
+  src.start(0)
+
+  current = { src, gain }
+}
+
 let centerX = 0
 let centerY = 0
 let shapeSize = 0
@@ -140,6 +194,7 @@ function hideDotsWhilePullingBack() {
 }
 
 function resetAnimation() {
+  stopSounds()
   connectedPoints = []
 
   isDrawing = false
@@ -764,6 +819,8 @@ function pressMouse(x, y) {
       startDrawing(x, y)
       createStoredPath()
       hideDotsWhilePullingBack()
+
+      playExpandReverse()
     }
 
     return
