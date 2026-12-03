@@ -4,8 +4,6 @@ const { renderer, run, finish, audio } = createEngine()
 const { ctx, canvas } = renderer
 
 const birthSound = await audio.load("birth.mp3")
-const expandSound = await audio.load("expand.mp3")
-const expandReverseSound = await audio.load("expand_reverse.mp3")
 
 const WIDTH = 75
 const DRAW_SPEED = 1000
@@ -40,6 +38,60 @@ let cursorY = 0
 let dotProgress = 0
 let silentRebirth = false
 
+// --- звуки ленты через Web Audio API: цикл + мгновенная остановка ---
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)()
+
+async function loadBuffer(url) {
+  const res = await fetch(url)
+  return audioCtx.decodeAudioData(await res.arrayBuffer())
+}
+
+const expandBuffer = await loadBuffer("expand.mp3")
+const expandReverseBuffer = await loadBuffer("expand_reverse.mp3")
+
+// какой участок файла крутить по кругу (в секундах)
+const LOOP_START = 0.5
+const LOOP_END = 1.5
+const FADE = 0.03 // короткое затухание, чтобы не было щелчка при остановке
+
+let current = null
+
+function stopSounds() {
+  if (!current) return
+
+  const { src, gain } = current
+  const t = audioCtx.currentTime
+
+  gain.gain.cancelScheduledValues(t)
+  gain.gain.setValueAtTime(gain.gain.value, t)
+  gain.gain.linearRampToValueAtTime(0, t + FADE)
+  src.stop(t + FADE)
+
+  current = null
+}
+
+function switchSound(buffer) {
+  stopSounds()
+
+  if (audioCtx.state === "suspended") audioCtx.resume()
+
+  const src = audioCtx.createBufferSource()
+  const gain = audioCtx.createGain()
+  const t = audioCtx.currentTime
+
+  src.buffer = buffer
+  src.loop = true
+  src.loopStart = Math.min(LOOP_START, buffer.duration)
+  src.loopEnd = Math.min(LOOP_END, buffer.duration)
+
+  gain.gain.setValueAtTime(0, t)
+  gain.gain.linearRampToValueAtTime(1, t + FADE)
+
+  src.connect(gain).connect(audioCtx.destination)
+  src.start(0)
+
+  current = { src, gain }
+}
 
 canvas.style.touchAction = "none"
 
@@ -217,8 +269,6 @@ canvas.addEventListener("pointerleave", () => {
 })
 
 canvas.addEventListener("pointerdown", e => {
-
-
   if (held) return
 
   trackCursor(e)
@@ -235,6 +285,9 @@ canvas.addEventListener("pointerdown", e => {
   }
 
   held = true
+
+  // лента заполняется: играем expand
+  if (state === "active" && !rolling) switchSound(expandBuffer)
 })
 
 function release(e) {
@@ -243,6 +296,9 @@ function release(e) {
 
   held = false
   activePointer = null
+
+  // лента начала сворачиваться: переключаемся на expand_reverse
+  if (state === "active" && !rolling) switchSound(expandReverseBuffer)
 }
 
 canvas.addEventListener("pointerup", release)
@@ -252,6 +308,8 @@ window.addEventListener("pointerup", release)
 window.addEventListener("pointercancel", release)
 
 function reset() {
+  stopSounds()
+
   points = []
   cum = []
   total = 0
@@ -327,6 +385,7 @@ function update(dt) {
     if (tail >= total) {
       console.log("FINISH")
 
+      stopSounds()
       state = "finished"
       points = []
 
@@ -340,7 +399,11 @@ function update(dt) {
   if (held) {
     head = Math.min(total, head + DRAW_SPEED * dt)
 
-    if (head >= total) rolling = true
+    if (head >= total) {
+      // лента заполнилась и сворачивается сама: играем expand_reverse
+      rolling = true
+      switchSound(expandReverseBuffer)
+    }
   } else {
     head -= RETRACT_SPEED * dt
 
