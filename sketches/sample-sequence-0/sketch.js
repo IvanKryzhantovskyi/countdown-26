@@ -4,71 +4,102 @@ const { renderer, run, finish } = createEngine()
 const { ctx, canvas } = renderer
 
 /* ==========================================================================
-   ZERO / TYPOGRAPHIC FUNNEL
+   ZERO / WAVY TUNNEL
 
    Lifecycle
      1. A black zero sweeps itself in on white.
-     2. Press + hold on the zero -> it opens into a funnel lined with ZERO.
-     3. Release -> energy fades, the funnel folds back into one zero, which
-        shrinks and fades away.
-     4. When fully gone -> finish() (once).
+     2. Press + hold on the zero -> we fly INTO it. Black wavy lines grow out
+        of the zero and become an endless tunnel. The mouse steers the ship
+        (left / right AND up / down).
+     3. Release -> we keep flying FORWARD: a white opening appears at the far
+        end, grows smoothly towards us and we fly out of the zero.
+     4. Empty white page -> finish() (once).
 
-   The funnel is projected by hand on Canvas 2D:
-     - Rows of continuous text ("ZEROZEROZERO...") wrap around a flared tube.
-       Every letter is a set of polygons whose vertices are mapped to
-       (angle, depth) -> 3D -> screen, so letters get true perspective.
-     - The camera tilts as the portal opens: the far end of the tube slides
-       below the screen, so you only see the rows curving away, never the end.
-     - The tube flares towards the viewer, so the text sweeps out and around
-       the foreground.
+   Model
+     - The tunnel is a STATIC object in world coordinates. Its shape depends
+       only on the world depth w:  axis path(w), radius(w), ring rotation(w),
+       stripe width(w). Nothing in it depends on time or on the camera.
+     - Every ring of the tunnel carries ONE rotation and ONE stripe width
+       shared by all stripes -> stripes are always equally spaced and can
+       never overlap or slide against each other.
+     - The rings are sampled on a grid fixed to the WORLD (not to the camera),
+       so the vertices of the stripes ride rigidly with the wall.
+     - Flight = the camera moves along w:  w = z + travel  (z = view depth).
+     - Depth fog is a pure view effect (atmosphere), not geometry.
    ========================================================================== */
 
 /* ---------- constants ---------------------------------------------------- */
 
 const TAU = Math.PI * 2
 
-// Base zero in units of S (S = min(w, h) / 8): outer 1.3 x 2.0, stroke 0.5
+// Base zero in units of S (S = min(w, h) / 8)
 const ZERO_RX = 1.05
 const ZERO_RY = 1.75
 const ZERO_STROKE = 0.5
+const ROUND_AT_FULL_OPEN = 0.63
 
 // Timing (seconds)
 const INTRO_DELAY = 0.3
 const INTRO_TIME = 1.6
-const VANISH_TIME = 0.9
 const OPEN_OMEGA = 2.2
-const CLOSE_OMEGA = 3.0
 
-// Tunnel geometry (world units)
-const ROW_H = 0.22 // depth of one row of text
-const ROW_FILL = 0.92 // letters fill this much of a row (thin black bands)
-const Z_MIN = 0.5 // nearer rows are never on screen
-const Z_FAR = 13 // rows fade out before this
-const WORDS_PER_ROW = 8 // continuous: ZEROZERO... all the way round
-const ROUND_AT_FULL_OPEN = 0.63 // tunnel is round (~1.05) when fully open
-const TILT_Y = 0.68 // end of the tube sits this far (x screen height) below centre
-const TILT_X = 0.4 // cursor shifts it sideways by up to this (x half width)
+// Tunnel
+const STRIPES = 32 // black stripes around the tube
+const Z_FAR = 36 // the tube ends here
+const FILL_NEAR = 0.5 // share of each stripe pitch covered by black
 
-// Motion
-const TRAVEL_SPEED = 0.42 // depth units per second at full energy
-const SPIN_SPEED = 0.28 // rad/s at full energy
+// Ring sampling on the world grid
+const RING_STEP = 0.045 // ring spacing relative to depth (smaller = smoother)
+const DW_MIN = 0.002 // finest world spacing of rings (near the camera)
+const DW_MAX = 0.512 // coarsest world spacing of rings (far away)
+const MAX_RINGS = 600
 
+// Depth fog (view effect only: white walls fade to black far away)
+const FOG_START = 1.0
+const FOG_END = 26
+const FOG_MAX = 0.97 // 1 = walls turn fully black at FOG_END
+const FOG_POW = 0.8 // < 1: darkens faster at first
 
+// Static shape of the tunnel (functions of world depth w)
+const RADIUS_AMP = 0.05
+const RADIUS_FREQ = 0.9
+const TWIST_RATE = 0.05 // rad per unit of depth: the spiral of the stripes
+const TWIST_AMP = 0.6 // slow swing of the whole twist along the tunnel
+const TWIST_FREQ = 0.19
+const WAVE_AMP = 0.12 // waviness of the stripes (rad); all stripes move together
+const WAVE_FREQ = 0.55
+const WAVE2_AMP = 0.5 // second, slower harmonic (share of WAVE_AMP)
+const WAVE2_FREQ = 0.2
+const PULSE_AMP = 0.18 // stripes swell and thin out along the tunnel
+const PULSE_FREQ = 1.1
 
+// Flight
+const FLY_SPEED = 3.2 // depth units per second
+const BEND_X = [{ a: 0.22, k: 0.13, p: 0.0 }, { a: 0.10, k: 0.29, p: 1.7 }]
+const BEND_Y = [{ a: 0.14, k: 0.11, p: 2.1 }, { a: 0.07, k: 0.23, p: 0.6 }]
 
-let introClock = 0
+// Steering with the mouse, horizontal
+const STEER_RANGE = 0.35
+const STEER_YAW = 0.3
+const STEER_SHIFT = 0.18
+const STEER_ROLL = 0.12
+const YAW_Z = 0.8
 
-/* ---------- palette ------------------------------------------------------ */
+// Steering with the mouse, vertical (mouse up = steer up)
+const STEER_RANGE_Y = 0.35
+const STEER_PITCH = 0.25
+const STEER_SHIFT_Y = 0.18
 
-const LUM_MAX = 96
-const LUMS = Array.from({ length: LUM_MAX + 1 }, (_, i) => {
-  const g = Math.round((255 * i) / LUM_MAX)
-  return `rgb(${g},${g},${g})`
-})
+// Exit: the opening grows smoothly (constant zoom rate, eased in and out)
+const EXIT_DURATION = 3.0 // seconds from release to a fully white screen
+const EXIT_Z_MIN = 0.04 // depth of the opening at the end of the move
+const EXIT_MIN_START = 3 // never start closer than this
+const EXIT_SLOW = 0.7 // camera slows down by this share during the exit
 
 /* ---------- helpers ------------------------------------------------------ */
 
 const clamp01 = x => (x < 0 ? 0 : x > 1 ? 1 : x)
+const clampSigned = x => (x < -1 ? -1 : x > 1 ? 1 : x)
 const lerp = (a, b, t) => a + (b - a) * t
 
 function smoothstep(a, b, x) {
@@ -79,174 +110,55 @@ function smoothstep(a, b, x) {
 const easeOutCubic = t => 1 - Math.pow(1 - t, 3)
 const easeInOutCubic = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
 
-function hash01(n) {
-  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453
-  return x - Math.floor(x)
-}
-
-// flares strongly towards the viewer (trumpet), nearly straight far away
-const funnelRadius = z => 0.62 + 0.75 * Math.exp(-z / 3.2)
-
-/* ==========================================================================
-   LETTER OUTLINES (built once)
-
-   Each letter lives in a box: height 1 (y: 0 = far side, 1 = near side),
-   width ~0.5-0.7. Strokes are 0.2 thick with round ends. Every polygon is
-   wound the same way (holes the other way), so filling with the non-zero rule
-   gives the union of all the pieces.
-   ========================================================================== */
-
-const SW = 0.2 // stroke width
-const HS = SW / 2
-
-function capsule(x1, y1, x2, y2, rad, cap) {
-  const a = Math.atan2(y2 - y1, x2 - x1)
-  const pts = []
-
-  for (let i = 0; i <= cap; i++) {
-    const t = a + Math.PI / 2 + (Math.PI * i) / cap
-    pts.push([x1 + rad * Math.cos(t), y1 + rad * Math.sin(t)])
-  }
-
-  for (let i = 0; i <= cap; i++) {
-    const t = a - Math.PI / 2 + (Math.PI * i) / cap
-    pts.push([x2 + rad * Math.cos(t), y2 + rad * Math.sin(t)])
-  }
-
-  return pts
-}
-
-// Soft rounded-rectangle ring (superellipse): outer ccw, inner (hole) cw
-function softRing(cx, cy, rx, ry, n, p) {
-  const e = 2 / p
-  const sg = v => (v < 0 ? -1 : 1)
-  const outer = [], inner = []
-
-  for (let i = 0; i < n; i++) {
-    const t = (i / n) * TAU
-    const c = Math.cos(t), s = Math.sin(t)
-    outer.push([
-      cx + rx * sg(c) * Math.pow(Math.abs(c), e),
-      cy + ry * sg(s) * Math.pow(Math.abs(s), e)
-    ])
-  }
-
-  for (let i = 0; i < n; i++) {
-    const t = -(i / n) * TAU
-    const c = Math.cos(t), s = Math.sin(t)
-    inner.push([
-      cx + (rx - SW) * sg(c) * Math.pow(Math.abs(c), e),
-      cy + (ry - SW) * sg(s) * Math.pow(Math.abs(s), e)
-    ])
-  }
-
-  return [outer, inner]
-}
-
-// Insert points so that no edge is longer than maxLen (keeps curves smooth
-// once the letter is bent around the tunnel)
-function subdivide(poly, maxLen) {
-  const out = []
-
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i], b = poly[(i + 1) % poly.length]
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1])
-    const parts = Math.max(1, Math.ceil(len / maxLen))
-
-    for (let k = 0; k < parts; k++) {
-      const t = k / parts
-      out.push([lerp(a[0], b[0], t), lerp(a[1], b[1], t)])
-    }
-  }
-
-  return out
-}
-
-// Letter definitions -> arrays of polygons for a given level of detail
-function letterPolys(ch, cap, ringN, maxLen) {
-  const polys = []
-  const cp = (a, b, c, d) => polys.push(capsule(a, b, c, d, HS, cap))
-
-  if (ch === "Z") {
-    cp(HS, 1 - HS, 0.58 - HS, 1 - HS)
-    cp(0.58 - HS, 1 - HS, HS, HS)
-    cp(HS, HS, 0.58 - HS, HS)
-  } else if (ch === "E") {
-    cp(HS, HS, HS, 1 - HS)
-    cp(HS, 1 - HS, 0.5 - HS, 1 - HS)
-    cp(HS, 0.5, 0.42 - HS, 0.5)
-    cp(HS, HS, 0.5 - HS, HS)
-  } else if (ch === "R") {
-    cp(HS, HS, HS, 1 - HS)
-    polys.push(...softRing(0.3, 0.7, 0.3, 0.3, ringN, 2.6))
-    cp(0.32, 0.45, 0.5, HS)
-  } else {
-    polys.push(...softRing(0.34, 0.5, 0.34, 0.5, ringN, 2.6))
-  }
-
-  const out = polys.map(p => subdivide(p, maxLen))
-  const total = out.reduce((s, p) => s + p.length, 0)
-  const x = new Float32Array(total)
-  const y = new Float32Array(total)
-  const starts = new Int32Array(out.length + 1)
-
-  let k = 0
-  out.forEach((poly, i) => {
-    starts[i] = k
-    poly.forEach(([px, py]) => { x[k] = px; y[k] = py; k++ })
-  })
-  starts[out.length] = k
-
-  return { x, y, starts, count: out.length }
-}
-
-const WORD = "ZERO"
-const LETTER_W = { Z: 0.58, E: 0.5, R: 0.6, O: 0.68 }
-const LETTER_GAP = 0.16
-
-// 3 levels of detail: big letters are smooth, tiny ones are cheap
-const LETTERS = [...WORD].map(ch => ({
-  w: LETTER_W[ch],
-  lods: [
-    letterPolys(ch, 6, 52, 0.07),
-    letterPolys(ch, 4, 28, 0.25),
-    letterPolys(ch, 2, 14, 9)
-  ]
-}))
-
-// The gap after every letter (also after the last) -> words run on seamlessly
-let WORD_W = 0
-LETTERS.forEach(l => {
-  l.off = WORD_W
-  WORD_W += l.w + LETTER_GAP
-})
-
 /* ---------- state -------------------------------------------------------- */
 
 let W = 0, H = 0, cx = 0, cy = 0, S = 0
-let qMax = 6
+let qMax = 8
 
 let held = false
 let started = false
+let exiting = false
 let finished = false
+let coverDone = false // the opening covers the whole screen
 let activePointer = null
 
+let introClock = 0
 let appear = 0
 let open = 0
 let openVel = 0
 let energy = 0
-let vanish = 0
 
-let clock = 0
-let travel = 0
-let spin = 0
+let travel = 0 // camera position along the tunnel (world depth)
+let exitTime = 0
+let exitK = 0 // 0 -> 1 eased progress of the exit
+let zExitStart = Z_FAR
+let zEnd = Z_FAR
+let lastZLimit = Z_FAR // length of the tunnel drawn in the last frame
 
-let pointerX = 0, pointerY = 0
-let viewX = 0, viewY = 0 // fast smoothed cursor (distortion)
-let massX = 0, massY = 0 // slow smoothed cursor (camera axis, "mass")
+let pointerX = 0
+let pointerY = 0
+let steer = 0 // + = right
+let steerY = 0 // + = up
 
 let portalRx = 0, portalRy = 0
 let last = performance.now()
+
+// scratch buffers for one frame of the tunnel
+const N1 = MAX_RINGS + 1
+const ANGULAR_VERTICES = STRIPES * 2
+const zs = new Float64Array(N1)
+const axs = new Float32Array(N1)
+const ays = new Float32Array(N1)
+const radii = new Float32Array(N1)
+const rotations = new Float32Array(N1)
+const halfWidths = new Float32Array(N1)
+const shade = new Uint8Array(N1)
+const surfaceXs = new Float32Array(ANGULAR_VERTICES * N1)
+const surfaceYs = new Float32Array(ANGULAR_VERTICES * N1)
+
+// reusable result objects
+const tmpSurface = { ax: 0, ay: 0, radius: 1, rotation: 0, halfWidth: 0.1, shade: 255 }
+const tmpPoint = { x: 0, y: 0 }
 
 /* ---------- sizing ------------------------------------------------------- */
 
@@ -259,9 +171,9 @@ function resizeCanvas() {
   cy = H / 2
   S = Math.min(W, H) / 8
 
-  const outerX = ZERO_RX + ZERO_STROKE / 2
-  const outerY = ZERO_RY * ROUND_AT_FULL_OPEN + ZERO_STROKE / 2
-  qMax = Math.hypot(W / 2 / (outerX * S), H / 2 / (outerY * S)) * 1.06
+  const irx = (ZERO_RX - ZERO_STROKE / 2) * S
+  const iry = (ZERO_RY * ROUND_AT_FULL_OPEN - ZERO_STROKE / 2) * S
+  qMax = Math.hypot(W / 2 / irx, H / 2 / iry) * 1.4
 
   if (firstTime) {
     pointerX = cx
@@ -290,7 +202,7 @@ function isOverPortal(x, y) {
 canvas.addEventListener("pointerdown", e => {
   updatePointer(e)
 
-  if (held || finished || appear < 0.85) return
+  if (held || exiting || finished || appear < 0.85) return
   if (!isOverPortal(pointerX, pointerY)) return
 
   activePointer = e.pointerId
@@ -310,6 +222,16 @@ function release(e) {
 
   held = false
   activePointer = null
+
+  // Released: we do not go back, we fly out of the zero.
+  // The opening starts at the end of the tunnel that is currently drawn.
+  if (started && !exiting) {
+    exiting = true
+    exitTime = 0
+    exitK = 0
+    zExitStart = Math.min(Z_FAR, Math.max(EXIT_MIN_START, lastZLimit))
+    zEnd = zExitStart
+  }
 }
 
 canvas.addEventListener("pointerup", release)
@@ -327,193 +249,267 @@ function step(dt) {
     appear = Math.min(1, appear + (dt * (held ? 3.5 : 1)) / INTRO_TIME)
   }
 
-  // Critically damped spring: ease-in-out, no overshoot, stable if the user
-  // presses / releases quickly.
-  const target = held ? 1 : 0
-  const w = held ? OPEN_OMEGA : CLOSE_OMEGA
+  const flying = held || exiting
+  const target = flying ? 1 : 0
+  const w = OPEN_OMEGA
   openVel += (w * w * (target - open) - 2 * w * openVel) * dt
   open += openVel * dt
 
   if (open < 0) { open = 0; openVel = 0 }
   else if (open > 1) { open = 1; openVel = 0 }
 
-  // Motion energy fades faster than the geometry folds back
-  energy += (target - energy) * (1 - Math.exp(-dt * (held ? 1.4 : 2.6)))
+  energy += (target - energy) * (1 - Math.exp(-dt * 1.4))
 
-  clock += dt * (0.25 + 0.75 * energy)
-  travel += dt * TRAVEL_SPEED * energy * (1 + 0.3 * Math.sin(clock * 0.5))
-  spin += dt * SPIN_SPEED * energy * (1 + 0.25 * Math.sin(clock * 0.37 + 1.3))
-
-  const tx = Math.max(-1, Math.min(1, (pointerX - cx) / (W * 0.5)))
-  const ty = Math.max(-1, Math.min(1, (pointerY - cy) / (H * 0.5)))
-  const fast = 1 - Math.exp(-dt * 2.8)
-  const slow = 1 - Math.exp(-dt * 1.3)
-
-  viewX += (tx - viewX) * fast
-  viewY += (ty - viewY) * fast
-  massX += (tx - massX) * slow
-  massY += (ty - massY) * slow
-
-  if (started && !held && open < 0.1) {
-    vanish = Math.min(1, vanish + dt / VANISH_TIME)
-  } else {
-    vanish = Math.max(0, vanish - dt / 0.3)
+  if (exiting) {
+    exitTime += dt
+    exitK = smoothstep(0, EXIT_DURATION, exitTime)
   }
 
-  if (started && !held && vanish >= 1 && !finished) {
+  // The camera flies along the static tunnel. During the exit it eases down,
+  // so the wall near the opening does not keep whirling past the camera.
+  travel += FLY_SPEED * energy * (1 - EXIT_SLOW * exitK) * dt
+
+  // The opening moves in log-depth space: constant zoom rate, soft start and
+  // soft end. It never touches the shape of the tunnel.
+  if (exiting) {
+    zEnd = zExitStart * Math.pow(EXIT_Z_MIN / zExitStart, exitK)
+  }
+
+  // Steering: horizontal and vertical use the same smoothing
+  const steerTarget = clampSigned((pointerX - cx) / (W * STEER_RANGE))
+  const steerYTarget = clampSigned((cy - pointerY) / (H * STEER_RANGE_Y))
+  const k = 1 - Math.exp(-dt * 3.2)
+  steer += (steerTarget - steer) * k
+  steerY += (steerYTarget - steerY) * k
+
+  // Out of the zero: the opening has covered the whole screen
+  if (exiting && (coverDone || exitK >= 1) && !finished) {
     finished = true
     console.log("FINISH 0")
     finish()
   }
 }
 
-/* ---------- tunnel ------------------------------------------------------- */
+/* ---------- tunnel geometry ---------------------------------------------- */
 
-function drawTunnel(unit, roundM, m, vis, clipRx, clipRy) {
-  ctx.save()
+// Centre line of the tunnel as seen from the camera that sits at depth
+// `travel`: world path minus its position and heading at the camera.
+function pathOffset(z, comps, scale) {
+  let off = 0
+  let h0 = 0
 
-  // The clip is skipped once the window covers the whole canvas
-  const cornerK =
-    (W / 2 / clipRx) * (W / 2 / clipRx) + (H / 2 / clipRy) * (H / 2 / clipRy)
+  for (const c of comps) {
+    const a = c.a * scale
+    const ph = c.k * travel + c.p
 
-  if (cornerK > 0.98) {
-    ctx.beginPath()
-    ctx.ellipse(cx, cy, clipRx, clipRy, 0, 0, TAU)
-    ctx.clip()
+    off -= (a / c.k) * (Math.cos(c.k * z + ph) - Math.cos(ph))
+    h0 += a * Math.sin(ph)
   }
 
-  // Projection: screen = centre + f * (world xy) / z
-  const fx = unit * 0.94
-  const fy = fx * (ZERO_RY / ZERO_RX) * roundM * (1 + 0.15 * viewY * m)
-  const fMax = Math.max(fx, fy)
+  return off - h0 * z
+}
 
-  // Camera tilt: the far end of the tube (vanishing point) slides from the
-  // centre to below the screen as the portal opens. Offset on screen is
-  // f * slope, so it only affects deep rows; near rows stay put.
-  const vpDx = (massX * TILT_X * (W / 2) + 0.04 * W * Math.sin(clock * 0.31)) * m
-  const vpDy = (TILT_Y * H + massY * 0.07 * H + 0.02 * H * Math.cos(clock * 0.23)) * m
-  const slopeX = vpDx / fx
-  const slopeY = vpDy / fy
-  const Z_C = 0.3
+// Smooth steering offset: zero slope at the camera, straight line far away.
+function slopeOffset(z, slope) {
+  return slope * (z - YAW_Z * (1 - Math.exp(-z / YAW_Z)))
+}
 
-  const twistAmp = (0.55 + 0.45 * (viewY * 0.5 + 0.5)) * m
-  const waveAmt = m * (0.6 + 0.4 * energy)
+/*
+  Static ring of the tunnel at view depth z (world depth w = z + travel).
+  Rotation and stripe width are shared by ALL stripes of the ring:
+  equal spacing is guaranteed, stripes cannot cross or slide.
+*/
+function sampleSurface(z, v, out) {
+  const w = z + travel
 
-  const nStart = Math.floor(travel / ROW_H)
-  const zr0 = nStart * ROW_H - travel
-  const rows = Math.ceil((Z_FAR - zr0) / ROW_H)
+  out.ax = pathOffset(z, BEND_X, v.hsx) + slopeOffset(z, v.yawSlope)
+  out.ay = pathOffset(z, BEND_Y, v.hsy) + slopeOffset(z, v.pitchSlope)
+  out.radius = 1 + RADIUS_AMP * Math.sin(RADIUS_FREQ * w)
 
-  const stepAng = TAU / WORDS_PER_ROW
-  const angPerUnit = stepAng / WORD_W
+  // Spiral + slow twist + waviness: one rotation for the whole ring
+  out.rotation =
+    TWIST_RATE * w +
+    TWIST_AMP * Math.sin(TWIST_FREQ * w + 1.0) +
+    WAVE_AMP * Math.sin(WAVE_FREQ * w) +
+    WAVE_AMP * WAVE2_AMP * Math.sin(WAVE2_FREQ * w + 2.1)
 
-  ctx.globalAlpha = vis
+  const fill = Math.min(0.8, Math.max(0.12, FILL_NEAR * (1 + PULSE_AMP * Math.sin(PULSE_FREQ * w))))
+  out.halfWidth = (fill * Math.PI) / STRIPES
 
-  for (let k = rows; k >= 0; k--) {
-    const n = nStart + k
-    const zr = zr0 + k * ROW_H
-    const zb = zr + ROW_H * (1 + ROW_FILL) * 0.5 // far side of the letters
-    const zt = zr + ROW_H * (1 - ROW_FILL) * 0.5 // near side of the letters
+  // Depth fog: view effect only
+  const fog = Math.pow(smoothstep(FOG_START, FOG_END, z), FOG_POW)
+  out.shade = Math.round(255 * (1 - FOG_MAX * fog))
 
-    if (zb < Z_MIN) continue
+  return out
+}
 
-    const zm = (zt + zb) * 0.5
-    const rt0 = funnelRadius(zt), rb0 = funnelRadius(zb)
-    const radialPx = (fMax * rt0 * (zb - zt)) / (zt * zb)
+// Screen position of the tube axis for a sampled surface at depth z
+function projectAxis(z, s, v, out) {
+  out.x = cx + (v.fx * (s.ax - v.camX)) / z
+  out.y = cy + (v.fy * (s.ay - v.camY)) / z
+  return out
+}
 
-    if (radialPx < 0.35) continue
+/*
+  Ring depths. Inner rings lie on a grid fixed to the WORLD (multiples of a
+  power-of-two spacing that grows with depth), so the vertices of the walls
+  move rigidly with the tunnel. Only the two end rings (screen clip and the
+  far end) sit at the view limits.
+*/
+function buildRings(zStart, zLimit) {
+  let n = 0
+  let z = zStart
+  zs[n++] = z
 
-    // Light grey near, white further in, fading out at the very end.
-    // Rows also fade as they get sub-pixel, so nothing pops.
-    const tone = 0.84 + 0.16 * smoothstep(0.8, 5, zm)
-    const lumF =
-      tone *
-      (1 - smoothstep(Z_FAR * 0.62, Z_FAR, zm)) *
-      smoothstep(0.35, 1.4, radialPx)
+  while (n < MAX_RINGS - 1) {
+    let dw = Math.min(DW_MAX, Math.max(DW_MIN, z * RING_STEP))
+    dw = DW_MIN * Math.pow(2, Math.floor(Math.log2(dw / DW_MIN)))
 
-    if (lumF < 0.02) continue
+    let zn = (Math.floor((z + travel) / dw) + 1) * dw - travel
+    if (zn - z < dw * 0.3) zn += dw // avoid tiny sliver segments (stays on the grid)
 
-    // Per-row motion: neighbouring rows turn in opposite directions at
-    // different speeds, plus a twist travelling down the tube.
-    const dir = n % 2 === 0 ? 1 : -1
-    const rate = 0.35 + 0.65 * hash01(n + 3)
-    const rowAng =
-      hash01(n) * TAU +
-      dir * rate * spin +
-      twistAmp * 0.9 * Math.sin(zm * 0.42 - clock * 0.35)
+    if (zn >= zLimit) break
+    zs[n++] = zn
+    z = zn
+  }
 
-    const axT = slopeX * (zt - Z_C), axB = slopeX * (zb - Z_C)
-    const ayT = slopeY * (zt - Z_C), ayB = slopeY * (zb - Z_C)
-    const axM = slopeX * (zm - Z_C), ayM = slopeY * (zm - Z_C)
+  zs[n++] = zLimit
+  return n
+}
 
-    // Oblique-view foreshortening: deeper rings are flatter
-    const ycT = 1 - 0.32 * m * (1 - Math.exp(-(zt - Z_C) * 0.45))
-    const ycB = 1 - 0.32 * m * (1 - Math.exp(-(zb - Z_C) * 0.45))
-    const ycM = (ycT + ycB) * 0.5
+function addSurfaceQuad(j, angleA, angleB) {
+  const row = j * ANGULAR_VERTICES
+  const nextRow = row + ANGULAR_VERTICES
 
-    let drawn = false
-    ctx.beginPath()
+  ctx.moveTo(surfaceXs[row + angleA], surfaceYs[row + angleA])
+  ctx.lineTo(surfaceXs[nextRow + angleA], surfaceYs[nextRow + angleA])
+  ctx.lineTo(surfaceXs[nextRow + angleB], surfaceYs[nextRow + angleB])
+  ctx.lineTo(surfaceXs[row + angleB], surfaceYs[row + angleB])
+  ctx.closePath()
+}
 
-    for (let w = 0; w < WORDS_PER_ROW; w++) {
-      const thStart = rowAng + w * stepAng
+function drawTunnel(v, zStart, zLimit, drawCaps, closeEnd) {
+  const fx = v.fx
+  const fy = v.fy
 
-      for (let li = 0; li < LETTERS.length; li++) {
-        const L = LETTERS[li]
-        const thc = thStart + (L.off + L.w * 0.5) * angPerUnit
+  // 1. Rings on the world grid + their static data
+  const R = buildRings(zStart, zLimit)
+  const lastRing = R - 1
 
-        // gentle radial waves (optical distortion), per letter
-        const wv =
-          1 +
-          0.035 * waveAmt * Math.sin(2 * thc + clock * 0.6 + zm * 0.9) +
-          0.02 * waveAmt * Math.sin(3 * thc - clock * 0.45 + zm * 0.5)
-        const rt = rt0 * wv
-        const rb = rb0 * wv
-        const rc = (rt + rb) * 0.5
+  for (let j = 0; j < R; j++) {
+    const s = sampleSurface(zs[j], v, tmpSurface)
 
-        // Cull letters that are off-screen
-        const scx = cx + (fx * (rc * Math.cos(thc) + axM)) / zm
-        const scy = cy + (fy * (rc * Math.sin(thc) * ycM + ayM)) / zm
-        const widthPx = (fMax * rc * L.w * angPerUnit * 1.2) / zt
-        const sizePx = Math.max(widthPx, radialPx)
-        const ext = sizePx + 8
+    axs[j] = s.ax
+    ays[j] = s.ay
+    radii[j] = s.radius
+    rotations[j] = s.rotation
+    halfWidths[j] = s.halfWidth
+    shade[j] = s.shade
+  }
 
-        if (scx < -ext || scx > W + ext || scy < -ext || scy > H + ext) continue
+  // 2. Shared surface vertices on a depth-angle grid.
+  //    Stripe edges AND wall gaps use the very same vertices.
+  for (let j = 0; j < R; j++) {
+    const invZ = 1 / zs[j]
+    const row = j * ANGULAR_VERTICES
+    const rad = radii[j]
+    const offX = axs[j] - v.camX
+    const offY = ays[j] - v.camY
+    const rot = rotations[j]
+    const hw = halfWidths[j]
 
-        const lod = L.lods[sizePx > 140 ? 0 : sizePx > 26 ? 1 : 2]
-        const lx = lod.x, ly = lod.y, starts = lod.starts
+    for (let i = 0; i < STRIPES; i++) {
+      const centre = (i * TAU) / STRIPES + rot
+      const aL = centre - hw
+      const aR = centre + hw
+      const left = row + i * 2
 
-        for (let p = 0; p < lod.count; p++) {
-          for (let v = starts[p]; v < starts[p + 1]; v++) {
-            const yl = ly[v]
-            const th = thStart + (L.off + lx[v]) * angPerUnit
-            const c = Math.cos(th), s = Math.sin(th)
-
-            const z = zb + (zt - zb) * yl
-            const r = rb + (rt - rb) * yl
-            const yc = ycB + (ycT - ycB) * yl
-            const iz = 1 / z
-
-            const X = cx + (fx * (r * c + axB + (axT - axB) * yl)) * iz
-            const Y = cy + (fy * (r * s * yc + ayB + (ayT - ayB) * yl)) * iz
-
-            if (v === starts[p]) ctx.moveTo(X, Y)
-            else ctx.lineTo(X, Y)
-          }
-
-          ctx.closePath()
-        }
-
-        drawn = true
-      }
-    }
-
-    if (drawn) {
-      ctx.fillStyle = LUMS[Math.round(lumF * LUM_MAX)]
-      ctx.fill()
+      surfaceXs[left] = cx + fx * (rad * Math.cos(aL) + offX) * invZ
+      surfaceYs[left] = cy + fy * (rad * Math.sin(aL) + offY) * invZ
+      surfaceXs[left + 1] = cx + fx * (rad * Math.cos(aR) + offX) * invZ
+      surfaceYs[left + 1] = cy + fy * (rad * Math.sin(aR) + offY) * invZ
     }
   }
 
-  ctx.globalAlpha = 1
-  ctx.restore()
+  // 3. The farthest things first
+  ctx.fillStyle = "black"
+
+  if (closeEnd) {
+    // Closed black end of the tunnel
+    const ex = cx + (fx * (axs[lastRing] - v.camX)) / zs[lastRing]
+    const ey = cy + (fy * (ays[lastRing] - v.camY)) / zs[lastRing]
+    ctx.beginPath()
+    ctx.ellipse(
+      ex, ey,
+      (fx * radii[lastRing] * 1.06) / zs[lastRing],
+      (fy * radii[lastRing] * 1.06) / zs[lastRing],
+      0, 0, TAU
+    )
+    ctx.fill()
+  }
+
+  if (drawCaps) {
+    // Rounded tips of the growing lines
+    ctx.beginPath()
+
+    for (let i = 0; i < STRIPES; i++) {
+      const left = lastRing * ANGULAR_VERTICES + i * 2
+      const right = left + 1
+      const capX = (surfaceXs[left] + surfaceXs[right]) / 2
+      const capY = (surfaceYs[left] + surfaceYs[right]) / 2
+      const capR = Math.hypot(
+        surfaceXs[left] - surfaceXs[right],
+        surfaceYs[left] - surfaceYs[right]
+      ) / 2
+
+      if (capR < 0.3) continue
+
+      ctx.moveTo(capX + capR, capY)
+      ctx.arc(capX, capY, capR, 0, TAU)
+    }
+
+    ctx.fill()
+  }
+
+  // 4. Solid walls, painted far -> near. Each depth segment: white gaps,
+  //    then black stripes. Same-colour strokes hide seams between quads.
+  ctx.lineWidth = 1
+  ctx.lineJoin = "round"
+
+  for (let j = R - 2; j >= 0; j--) {
+    const sh = shade[j]
+    const col = "rgb(" + sh + "," + sh + "," + sh + ")"
+
+    // white (fogged) gaps between stripe i and stripe i+1
+    ctx.beginPath()
+
+    for (let i = 0; i < STRIPES; i++) {
+      const i1 = i + 1 === STRIPES ? 0 : i + 1
+      addSurfaceQuad(j, i * 2 + 1, i1 * 2)
+    }
+
+    ctx.fillStyle = col
+    ctx.strokeStyle = col
+    ctx.fill()
+    ctx.stroke()
+
+    // black stripes
+    ctx.beginPath()
+
+    for (let i = 0; i < STRIPES; i++) {
+      addSurfaceQuad(j, i * 2, i * 2 + 1)
+    }
+
+    ctx.fillStyle = "black"
+    ctx.strokeStyle = "black"
+    ctx.fill()
+    ctx.stroke()
+  }
+}
+
+function addEllipse(x, y, rx, ry) {
+  ctx.moveTo(x + rx, y)
+  ctx.ellipse(x, y, rx, ry, 0, 0, TAU)
 }
 
 /* ---------- drawing ------------------------------------------------------ */
@@ -525,19 +521,16 @@ function render() {
 
   if (finished || appear <= 0) return
 
-  const vanishE = easeInOutCubic(vanish)
-  const Z = lerp(0.5, 1, easeOutCubic(appear)) * (1 - vanishE)
-
-  if (Z <= 0.002) return
-
-  // `open` is already a critically damped spring (ease-in-out), so it is used
-  // directly. Zoom is interpolated in log space so it feels constant-speed.
   const m = open
-  const breathing = 1 + 0.012 * Math.sin(clock * 1.3) * m
-  const Qt = Math.exp(Math.log(qMax) * m) * breathing
   const roundM = lerp(1, ROUND_AT_FULL_OPEN, m)
-
+  const Z = lerp(0.5, 1, easeOutCubic(appear))
+  const Qt = Math.exp(Math.log(qMax) * m)
+  const zIn = 1 / Qt
   const unit = S * Z * Qt
+
+  const fx = (ZERO_RX - ZERO_STROKE / 2) * S * Z
+  const fy = (ZERO_RY * roundM - ZERO_STROKE / 2) * S * Z
+
   const rx = ZERO_RX * unit
   const ry = ZERO_RY * unit * roundM
   const lw = ZERO_STROKE * unit
@@ -545,42 +538,112 @@ function render() {
   portalRx = rx + lw / 2
   portalRy = ry + lw / 2
 
-  const fade = 1 - smoothstep(0.72, 1, vanish)
-  const sweep = open > 0.01 ? 1 : Math.max(0.004, easeInOutCubic(clamp01(appear / 0.85)))
+  const gate = smoothstep(0.05, 0.6, m)
+  const blend = smoothstep(0.4, 1, m)
+  const steerEff = steer * blend
+  const steerYEff = steerY * blend
 
-  // The hole turns from white to black as the portal opens
-  const white = 1 - smoothstep(0.0, 0.2, open)
+  // Camera shift (the ship moves; the world moves the opposite way)
+  const camX = steerEff * STEER_SHIFT
+  const camY = -steerYEff * STEER_SHIFT_Y // mouse up -> camera up -> world down
 
-  if (white < 0.995) {
-    ctx.globalAlpha = fade
-    ctx.fillStyle = LUMS[Math.round(white * LUM_MAX)]
+  // Heading change: the far end of the tunnel swings away from the heading
+  const yawSlope = (-steerEff * STEER_YAW * W) / fx
+  const pitchSlope = (steerYEff * STEER_PITCH * H) / fy
+
+  // One view description shared by everything that is drawn
+  const v = {
+    fx, fy, gate, camX, camY, yawSlope, pitchSlope,
+    hsx: ((W * 0.5) / fx) * gate,
+    hsy: ((H * 0.5) / fy) * gate
+  }
+
+  // Banking fades out smoothly during the exit -> stable finish
+  const rollFade = exiting ? 1 - smoothstep(0, EXIT_DURATION * 0.6, exitTime) : 1
+  const roll = -steerEff * STEER_ROLL * rollFade
+
+  // Exit: once the opening covers the whole screen, only white is left.
+  let opening = null
+
+  if (exiting) {
+    const sEnd = sampleSurface(zEnd, v, tmpSurface)
+    const e = projectAxis(zEnd, sEnd, v, tmpPoint)
+    const ex = e.x
+    const ey = e.y
+    const erx = (fx * sEnd.radius) / zEnd
+    const ery = (fy * sEnd.radius) / zEnd
+    const k = 1.2 // margin for the banking rotation
+    let all = true
+
+    for (let c = 0; c < 4; c++) {
+      const px = cx + ((c & 1 ? W : 0) - cx) * k
+      const py = cy + ((c & 2 ? H : 0) - cy) * k
+      const dx = (px - ex) / erx
+      const dy = (py - ey) / ery
+
+      if (dx * dx + dy * dy >= 1) { all = false; break }
+    }
+
+    if (all) coverDone = true
+    opening = { x: ex, y: ey, rx: erx, ry: ery }
+  }
+
+  if (coverDone) return
+
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.rotate(roll)
+  ctx.translate(-cx, -cy)
+
+  // Draw the exit rim before the tunnel so nearer wall quads occlude it.
+  if (opening && zEnd < Z_FAR && zEnd > 0.005) {
+    const zA = zEnd * 0.88
+    const sA = sampleSurface(zA, v, tmpSurface)
+    const a = projectAxis(zA, sA, v, tmpPoint)
+
+    ctx.fillStyle = "black"
     ctx.beginPath()
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, TAU)
-    ctx.fill()
+    addEllipse(opening.x, opening.y, opening.rx, opening.ry)
+    addEllipse(a.x, a.y, (fx * sA.radius) / zA, (fy * sA.radius) / zA)
+    ctx.fill("evenodd")
   }
 
-  // The black zero (its stroke sweeps in during the intro)
-  ctx.globalAlpha = fade
-  ctx.strokeStyle = "black"
-  ctx.lineWidth = lw
-  ctx.lineCap = "round"
-  ctx.lineJoin = "round"
-  ctx.beginPath()
-  ctx.ellipse(cx, cy, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + TAU * sweep)
-  ctx.stroke()
+  // The tunnel: only the part that can be on screen
+  const reveal = easeOutCubic(smoothstep(0.03, 0.8, m))
+  const zReveal = zIn + (Z_FAR - zIn) * reveal
+  const zLimit = exiting ? Math.min(zReveal, zEnd) : zReveal
+  lastZLimit = zLimit
 
-  // The tunnel: a window into the zero that grows into the whole screen
-  const vis = smoothstep(0.05, 0.3, open)
+  const diag = Math.hypot(W / 2, H / 2)
+  const zVisible = (0.6 * Math.min(fx, fy)) / diag
+  // Keep the near wall visible as the exit plane moves inside the normal clip.
+  const zStart = exiting
+    ? Math.min(Math.max(zIn, zVisible), zLimit * 0.5)
+    : Math.max(zIn, zVisible)
 
-  if (vis > 0.005) {
-    const k = smoothstep(0.1, 0.7, open)
-    const clipRx = rx - lw / 2 + lw * k
-    const clipRy = ry - lw / 2 + lw * k
+  if (m > 0.01 && zLimit > zStart * 1.01) {
+    const drawCaps = !exiting && zReveal < Z_FAR * 0.995
+    const closeEnd = !exiting && zReveal >= Z_FAR * 0.995
 
-    drawTunnel(unit, roundM, m, vis, clipRx, clipRy)
+    drawTunnel(v, zStart, zLimit, drawCaps, closeEnd)
   }
 
-  ctx.globalAlpha = 1
+  // The black zero itself (its stroke sweeps in during the intro)
+  if (m < 0.985) {
+    const sweep = m > 0.01 ? 1 : Math.max(0.004, easeInOutCubic(clamp01(appear / 0.85)))
+    const sRing = sampleSurface(zIn, v, tmpSurface)
+    const ring = projectAxis(zIn, sRing, v, tmpPoint)
+
+    ctx.strokeStyle = "black"
+    ctx.lineWidth = lw
+    ctx.lineCap = "round"
+    ctx.lineJoin = "round"
+    ctx.beginPath()
+    ctx.ellipse(ring.x, ring.y, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + TAU * sweep)
+    ctx.stroke()
+  }
+
+  ctx.restore()
 }
 
 /* ---------- main loop ---------------------------------------------------- */

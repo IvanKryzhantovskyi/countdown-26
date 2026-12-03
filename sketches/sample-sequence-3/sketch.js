@@ -13,7 +13,7 @@ const STEP = 3
 const TAIL_RATIO = 1.2
 const MIN_TAIL = WIDTH * 2
 
-const INTRO_DELAY = 1
+const INTRO_DELAY = 0.3
 let introTime = 0
 
 const DOT_BIRTH_DURATION = 0.45 // from zero to full size
