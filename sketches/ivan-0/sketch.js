@@ -95,10 +95,11 @@ function playExpand(volume = 1) {
   const gain = audioCtx.createGain()
   const t = audioCtx.currentTime
 
+  //Проверка LOOP
   src.buffer = expandBuffer
-  src.loop = true
-  src.loopStart = Math.min(LOOP_START, expandBuffer.duration)
-  src.loopEnd = Math.min(LOOP_END, expandBuffer.duration)
+  //src.loop = true
+  //src.loopStart = Math.min(LOOP_START, expandBuffer.duration)
+  //src.loopEnd = Math.min(LOOP_END, expandBuffer.duration)
 
   gain.gain.setValueAtTime(0, t)
   gain.gain.linearRampToValueAtTime(volume, t + FADE)

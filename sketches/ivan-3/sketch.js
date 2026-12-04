@@ -38,7 +38,6 @@ let cursorY = 0
 let dotProgress = 0
 let silentRebirth = false
 
-// --- звуки ленты через Web Audio API: цикл + мгновенная остановка ---
 const audioCtx = new (window.AudioContext || window.webkitAudioContext)()
 
 async function loadBuffer(url) {
@@ -49,12 +48,11 @@ async function loadBuffer(url) {
 const expandBuffer = await loadBuffer("expand.mp3")
 const expandReverseBuffer = await loadBuffer("expand_reverse.mp3")
 
-// какой участок файла крутить по кругу (в секундах)
-const LOOP_START = 0.5
-const LOOP_END = 1.5
-const FADE = 0.03 // короткое затухание, чтобы не было щелчка при остановке
-const EXPAND_VOLUME = 0.3        // громкость expand (0 = тишина, 1 = как в файле)
-const EXPAND_REVERSE_VOLUME = 0.3 // громкость expand_reverse
+//const LOOP_START = 0.5
+//const LOOP_END = 1.5
+const FADE = 0.03
+const EXPAND_VOLUME = 0.3
+const EXPAND_REVERSE_VOLUME = 0.3
 
 let current = null
 
@@ -81,10 +79,11 @@ function switchSound(buffer, volume = 1) {
   const gain = audioCtx.createGain()
   const t = audioCtx.currentTime
 
+  //Sound LOOP
   src.buffer = buffer
-  src.loop = true
-  src.loopStart = Math.min(LOOP_START, buffer.duration)
-  src.loopEnd = Math.min(LOOP_END, buffer.duration)
+  //src.loop = true
+  //src.loopStart = Math.min(LOOP_START, buffer.duration)
+  //src.loopEnd = Math.min(LOOP_END, buffer.duration)
 
   gain.gain.setValueAtTime(0, t)
   gain.gain.linearRampToValueAtTime(volume, t + FADE)
@@ -250,7 +249,6 @@ function trackCursor(e) {
   if (!cursorActive) {
     cursorActive = true
 
-    // курсор зашёл заново: это новое появление, со звуком
     if (state === "idle") {
       dotProgress = 0
       silentRebirth = false
@@ -263,7 +261,6 @@ canvas.addEventListener("pointermove", trackCursor)
 canvas.addEventListener("pointerleave", () => {
   cursorActive = false
 
-  // сбрасываем точку только когда линии нет
   if (state === "idle") {
     dotProgress = 0
     silentRebirth = false
@@ -288,7 +285,7 @@ canvas.addEventListener("pointerdown", e => {
 
   held = true
 
-  // лента заполняется: играем expand
+  // line grows play expand
   if (state === "active" && !rolling) switchSound(expandBuffer, EXPAND_VOLUME)
 })
 
@@ -299,7 +296,7 @@ function release(e) {
   held = false
   activePointer = null
 
-  // лента начала сворачиваться: переключаемся на expand_reverse
+  // line shrinks play expand_reverse
   if (state === "active" && !rolling) switchSound(expandReverseBuffer, EXPAND_REVERSE_VOLUME)
 }
 
@@ -402,7 +399,7 @@ function update(dt) {
     head = Math.min(total, head + DRAW_SPEED * dt)
 
     if (head >= total) {
-      // лента заполнилась и сворачивается сама: играем expand_reverse
+      // line fills and rolls up play expand_reverse
       rolling = true
       switchSound(expandReverseBuffer, EXPAND_REVERSE_VOLUME)
     }

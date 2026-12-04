@@ -6,8 +6,8 @@ const { ctx, canvas } = renderer
 // sounds
 const birthSound = await audio.load("birth.mp3")
 const connectionSound = await audio.load("connection.mp3")
+const breakingSound = await audio.load("breaking.mp3")
 
-// --- звук сворачивания двойки: цикл + мгновенная остановка (Web Audio API) ---
 const audioCtx = new (window.AudioContext || window.webkitAudioContext)()
 
 async function loadBuffer(url) {
@@ -18,8 +18,8 @@ async function loadBuffer(url) {
 const expandReverseBuffer = await loadBuffer("expand_reverse.mp3")
 
 const EXPAND_REVERSE_VOLUME = 0.3
-const LOOP_START = 0.5 // участок файла, который крутится по кругу (сек)
-const LOOP_END = 1.5
+//const LOOP_START = 0.5 
+//const LOOP_END = 1.5
 const FADE = 0.03
 
 let current = null
@@ -48,9 +48,11 @@ function playExpandReverse() {
   const t = audioCtx.currentTime
 
   src.buffer = expandReverseBuffer
-  src.loop = true
-  src.loopStart = Math.min(LOOP_START, expandReverseBuffer.duration)
-  src.loopEnd = Math.min(LOOP_END, expandReverseBuffer.duration)
+
+  //Sound LOOP
+  //src.loop = true
+  //src.loopStart = Math.min(LOOP_START, expandReverseBuffer.duration)
+  //src.loopEnd = Math.min(LOOP_END, expandReverseBuffer.duration)
 
   gain.gain.setValueAtTime(0, t)
   gain.gain.linearRampToValueAtTime(EXPAND_REVERSE_VOLUME, t + FADE)
@@ -91,11 +93,14 @@ let storedPath = null
 let pathEnd = 0
 
 // appearance
-const dotBirthDuration = 0.45 // grows from zero to full size
-const dotBirthOvershoot = 1.8 // overshoots its size at birth
-const bubbleDuration = 0.7 // duration of the bubbling effect
-const bubbleAmplitude = 0.9 // the bubble expands
-const introDelay = 0.6 // pause before the first point appears
+const dotBirthDuration = 0.45 // from zero to full size
+const dotBirthOvershoot = 1.8 // overshoots the size
+
+const bubbleDuration = 0.7 // bubbling 
+const bubbleAmplitude = 0.9 // expands
+
+const introDelay = 0.6
+
 
 const dotProgress = new Array(totalPoints).fill(0)
 const bubbleTime = new Array(totalPoints).fill(bubbleDuration)
@@ -531,12 +536,11 @@ function updateConnectedPoints(x, y) {
       rate: 1
     })
 
-    // когда соединены все точки, добавляем звук появления
+    // breaking sound
     if (connectedPoints.length === totalPoints) {
-      birthSound.play({
-        volume: 1,
-        rate: 1
-      })
+      setTimeout(() => {
+        breakingSound.play({ volume: 1, rate: 1 })
+      }, 140) // delay
     }
 
     triggerBubble(nearPoint)

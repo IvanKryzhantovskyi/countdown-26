@@ -155,7 +155,7 @@ function updateIntro(dt) {
 	reveal = restReveal * Math.max(0, easeBirth(t))
 	targetReveal = reveal
 
-	// звук в момент, когда палочка начинает выезжать сверху
+	// sound stick starts to emerge 
 	if (!birthPlayed && reveal >= birthSoundReveal) {
 		birthPlayed = true
 		birthSound.play({ volume: 1, rate: 1 })
@@ -175,7 +175,7 @@ function placeInCenter() {
 	targetProgress = 1
 	targetReveal = 1
 
-	// звук, когда единица встала на место
+	// sound one placed
 	connectionSound.play({ volume: 1, rate: 1 })
 }
 
@@ -285,7 +285,6 @@ function updateExit(dt) {
 		return
 	}
 
-	// единица уже за экраном, ждём перед переходом
 	finishWait += getSeconds(dt)
 
 	if (finishWait >= finishDelay && !hasFinished) {
