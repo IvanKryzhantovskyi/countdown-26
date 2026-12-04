@@ -6,7 +6,7 @@ const { ctx, canvas } = renderer
 const birthSound = await audio.load("birth.mp3")
 const exitingSound = await audio.load("exiting.mp3")
 
-const EXIT_SOUND_AT = 0.2 // на каком прогрессе выхода (0..1) играть exiting
+const EXIT_SOUND_AT = 0.2 // exit progress (0..1) at which the exiting sound plays
 
 
 /* ---------- sound: expand via Web Audio API (loop + soft stop) ----------- */
@@ -22,8 +22,8 @@ const expandBuffer = await loadBuffer("expand.mp3")
 
 const tunnelBuffer = await loadBuffer("tunnel.mp3")
 
-const TUNNEL_VOLUME = 0.6 // максимальная громкость туннеля
-const TUNNEL_SMOOTH = 0.08 // сглаживание изменения громкости (сек)
+const TUNNEL_VOLUME = 0.6 // maximum tunnel volume
+const TUNNEL_SMOOTH = 0.08 // volume smoothing time (sec)
 
 let tunnelSrc = null
 let tunnelGain = null
@@ -37,7 +37,7 @@ function startTunnel() {
   tunnelGain = audioCtx.createGain()
 
   tunnelSrc.buffer = tunnelBuffer
-  tunnelSrc.loop = true // если файл короче полёта, он будет идти по кругу
+  tunnelSrc.loop = true // if the file is shorter than the flight, it loops
   tunnelGain.gain.value = 0
 
   tunnelSrc.connect(tunnelGain).connect(audioCtx.destination)
@@ -63,12 +63,12 @@ function stopTunnel() {
   tunnelGain = null
 }
 
-// какой участок файла крутить по кругу (в секундах), подставьте свои значения
+// which part of the file to loop (in seconds), set your own values
 const LOOP_START = 0.5
 const LOOP_END = 1.5
-const FADE = 0.03 // короткое затухание, чтобы не было щелчка при остановке
-const EXPAND_VOLUME = 0.3 // громкость expand (0 = тишина, 1 = как в файле)
-const EXPAND_DELAY = 0.25 // через сколько после birth начинается expand
+const FADE = 0.03 // short fade to avoid a click when stopping
+const EXPAND_VOLUME = 0.3 // expand volume (0 = silent, 1 = as in the file)
+const EXPAND_DELAY = 0.25 // delay after birth before expand starts
 
 let current = null
 
@@ -95,7 +95,7 @@ function playExpand(volume = 1) {
   const gain = audioCtx.createGain()
   const t = audioCtx.currentTime
 
-  //Проверка LOOP
+  // LOOP test
   src.buffer = expandBuffer
   //src.loop = true
   //src.loopStart = Math.min(LOOP_START, expandBuffer.duration)
@@ -173,10 +173,10 @@ const RADIUS_FREQ = 0.9
 const TWIST_RATE = 0.05 // rad per unit of depth: the spiral of the stripes
 const TWIST_AMP = 0.6 // slow swing of the whole twist along the tunnel
 const TWIST_FREQ = 0.19
-const WAVE_AMP = 0.12 // waviness of the stripes (rad); all stripes move together
-const WAVE_FREQ = 0.55
+const WAVE_AMP = 0.42 // waviness of the stripes (rad); all stripes move together
+const WAVE_FREQ = 0.9
 const WAVE2_AMP = 0.5 // second, slower harmonic (share of WAVE_AMP)
-const WAVE2_FREQ = 0.2
+const WAVE2_FREQ = 0.31
 const PULSE_AMP = 0.18 // stripes swell and thin out along the tunnel
 const PULSE_FREQ = 1.1
 
