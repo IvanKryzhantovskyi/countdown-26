@@ -7,7 +7,7 @@ const birthSound = await audio.load("birth.mp3")
 const connectionSound = await audio.load("connection.mp3")
 const whooshSound = await audio.load("whoosh.mp3")
 
-const finishDelay = 0.4 // пауза в секундах после ухода за экран
+const finishDelay = 0.4
 let finishWait = 0
 
 let centerX = 0
@@ -40,7 +40,7 @@ const restReveal = 0.64 // protrudes from the top
 let introTime = 0
 let introDone = false
 let birthPlayed = false
-const birthSoundReveal = 0.2 // порог появления палочки, подберите на слух
+const birthSoundReveal = 0.2
 
 // fell into place
 const placedStiffness = 0.05 // resilience of the fit into place
@@ -210,7 +210,6 @@ function startLeaving() {
 	exitOffset = 0
 	exitSpeed = 0
 
-	// звук, когда единица улетает вверх/вниз
 	whooshSound.play({ volume: 0.3, rate: 1 })
 }
 

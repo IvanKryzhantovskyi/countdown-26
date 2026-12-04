@@ -253,7 +253,6 @@ function updateDots(dt) {
   for (let i = 0; i < totalPoints; i++) {
     const visible = i < visiblePoints
 
-    // точка только что появилась, играем звук рождения
     if (visible && !wasVisible[i]) {
       birthSound.play({ volume: 1, rate: 1 })
     }
