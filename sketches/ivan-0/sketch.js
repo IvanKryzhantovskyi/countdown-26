@@ -4,6 +4,10 @@ const { renderer, run, finish, audio } = createEngine()
 const { ctx, canvas } = renderer
 
 const birthSound = await audio.load("birth.mp3")
+const exitingSound = await audio.load("exiting.mp3")
+
+const EXIT_SOUND_AT = 0.2 // на каком прогрессе выхода (0..1) играть exiting
+
 
 /* ---------- sound: expand via Web Audio API (loop + soft stop) ----------- */
 
@@ -15,6 +19,49 @@ async function loadBuffer(url) {
 }
 
 const expandBuffer = await loadBuffer("expand.mp3")
+
+const tunnelBuffer = await loadBuffer("tunnel.mp3")
+
+const TUNNEL_VOLUME = 0.6 // максимальная громкость туннеля
+const TUNNEL_SMOOTH = 0.08 // сглаживание изменения громкости (сек)
+
+let tunnelSrc = null
+let tunnelGain = null
+
+function startTunnel() {
+  if (tunnelSrc) return
+
+  if (audioCtx.state === "suspended") audioCtx.resume()
+
+  tunnelSrc = audioCtx.createBufferSource()
+  tunnelGain = audioCtx.createGain()
+
+  tunnelSrc.buffer = tunnelBuffer
+  tunnelSrc.loop = true // если файл короче полёта, он будет идти по кругу
+  tunnelGain.gain.value = 0
+
+  tunnelSrc.connect(tunnelGain).connect(audioCtx.destination)
+  tunnelSrc.start(0)
+}
+
+function setTunnelVolume(v) {
+  if (!tunnelGain) return
+  tunnelGain.gain.setTargetAtTime(v, audioCtx.currentTime, TUNNEL_SMOOTH)
+}
+
+function stopTunnel() {
+  if (!tunnelSrc) return
+
+  const src = tunnelSrc
+  const t = audioCtx.currentTime
+
+  tunnelGain.gain.cancelScheduledValues(t)
+  tunnelGain.gain.setTargetAtTime(0, t, 0.03)
+  src.stop(t + 0.2)
+
+  tunnelSrc = null
+  tunnelGain = null
+}
 
 // какой участок файла крутить по кругу (в секундах), подставьте свои значения
 const LOOP_START = 0.5
@@ -150,7 +197,7 @@ const STEER_PITCH = 0.25
 const STEER_SHIFT_Y = 0.18
 
 // Exit: the opening grows smoothly (constant zoom rate, eased in and out)
-const EXIT_DURATION = 3.0 // seconds from release to a fully white screen
+const EXIT_DURATION = 2.0 // seconds from release to a fully white screen
 const EXIT_Z_MIN = 0.04 // depth of the opening at the end of the move
 const EXIT_MIN_START = 3 // never start closer than this
 const EXIT_SLOW = 0.7 // camera slows down by this share during the exit
@@ -191,6 +238,7 @@ let energy = 0
 let birthPlayed = false
 let expandStarted = false
 let expandStopped = false
+let exitingPlayed = false
 
 let travel = 0 // camera position along the tunnel (world depth)
 let exitTime = 0
@@ -274,6 +322,7 @@ canvas.addEventListener("pointerdown", e => {
 
   held = true
   started = true
+  startTunnel()
 })
 
 canvas.addEventListener("pointermove", e => {
@@ -347,9 +396,16 @@ function step(dt) {
 
   energy += (target - energy) * (1 - Math.exp(-dt * 1.4))
 
+  setTunnelVolume(TUNNEL_VOLUME * energy * (1 - exitK))
+
   if (exiting) {
     exitTime += dt
     exitK = smoothstep(0, EXIT_DURATION, exitTime)
+  }
+
+  if (exiting && !exitingPlayed && (exitK >= EXIT_SOUND_AT || coverDone)) {
+    exitingPlayed = true
+    exitingSound.play({ volume: 1, rate: 1 })
   }
 
   // The camera flies along the static tunnel. During the exit it eases down,
@@ -373,7 +429,7 @@ function step(dt) {
   if (exiting && (coverDone || exitK >= 1) && !finished) {
     finished = true
     stopSounds()
-    console.log("FINISH 0")
+    stopTunnel()
     finish()
   }
 }
