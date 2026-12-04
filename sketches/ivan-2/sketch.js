@@ -473,6 +473,33 @@ function projectOntoStoredPath(x, y, lowLength, highLength) {
   return bestLength
 }
 
+function getDistanceToPath(path, x, y) {
+  let best = Infinity
+
+  for (let i = 1; i < path.xs.length; i++) {
+    const ax = path.xs[i - 1]
+    const ay = path.ys[i - 1]
+    const dx = path.xs[i] - ax
+    const dy = path.ys[i] - ay
+
+    const segmentLengthSquared = dx * dx + dy * dy
+
+    let t = segmentLengthSquared === 0
+      ? 0
+      : ((x - ax) * dx + (y - ay) * dy) / segmentLengthSquared
+
+    t = Math.min(1, Math.max(0, t))
+
+    const distance = Math.hypot(x - (ax + dx * t), y - (ay + dy * t))
+
+    if (distance < best) {
+      best = distance
+    }
+  }
+
+  return best
+}
+
 function followMouseAlongStoredPath(x, y) {
   const count = connectedPoints.length
 
@@ -809,6 +836,26 @@ function drawLine() {
   ctx.stroke()
 }
 
+function collapseIfTouchingShape(x, y) {
+  const path = buildStoredPath(curveAmount)
+
+  if (getDistanceToPath(path, x, y) >= getSnapDistance()) {
+    return
+  }
+
+  storedPath = path
+  pathEnd = path.total
+
+  isPullingBack = true
+  isDrawing = false
+  isRetracting = true
+
+  hideDotsWhilePullingBack()
+  syncMouseToPathEnd()
+
+  playExpandReverse()
+}
+
 function pressMouse(x, y) {
   const count = connectedPoints.length
 
@@ -825,6 +872,8 @@ function pressMouse(x, y) {
       hideDotsWhilePullingBack()
 
       playExpandReverse()
+    } else if (!isPullingBack && !isRetracting) {
+      collapseIfTouchingShape(x, y)
     }
 
     return

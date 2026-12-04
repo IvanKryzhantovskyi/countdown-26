@@ -115,11 +115,12 @@ function playExpand(volume = 1) {
 
    Lifecycle
      1. A black zero sweeps itself in on white.
-     2. Press + hold on the zero -> we fly INTO it. Black wavy lines grow out
+     2. Click on the zero -> we fly INTO it. Black wavy lines grow out
         of the zero and become an endless tunnel. The mouse steers the ship
-        (left / right AND up / down).
-     3. Release -> we keep flying FORWARD: a white opening appears at the far
-        end, grows smoothly towards us and we fly out of the zero.
+        (left / right AND up / down). No need to hold the button.
+     3. Click again (anywhere) -> we keep flying FORWARD: a white opening
+        appears at the far end, grows smoothly towards us and we fly out
+        of the zero.
      4. Empty white page -> finish() (once).
 
    Model
@@ -198,10 +199,14 @@ const STEER_PITCH = 0.25
 const STEER_SHIFT_Y = 0.18
 
 // Exit: the opening grows smoothly (constant zoom rate, eased in and out)
-const EXIT_DURATION = 2.0 // seconds from release to a fully white screen
+const EXIT_DURATION = 2.0 // seconds from the exit click to a fully white screen
 const EXIT_Z_MIN = 0.04 // depth of the opening at the end of the move
 const EXIT_MIN_START = 3 // never start closer than this
 const EXIT_SLOW = 0.7 // camera slows down by this share during the exit
+
+// Protection from an accidental double click: the exit click is ignored
+// during this time after entering the tunnel (seconds). Set 0 to disable.
+const MIN_FLIGHT_TIME = 0.4
 
 /* ---------- helpers ------------------------------------------------------ */
 
@@ -222,12 +227,11 @@ const easeInOutCubic = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 
 let W = 0, H = 0, cx = 0, cy = 0, S = 0
 let qMax = 8
 
-let held = false
+let held = false // true while we are flying inside the tunnel (toggled by click)
 let started = false
 let exiting = false
 let finished = false
 let coverDone = false // the opening covers the whole screen
-let activePointer = null
 
 let introClock = 0
 let appear = 0
@@ -242,6 +246,7 @@ let expandStopped = false
 let exitingPlayed = false
 
 let travel = 0 // camera position along the tunnel (world depth)
+let flightTime = 0 // seconds since entering the tunnel
 let exitTime = 0
 let exitK = 0 // 0 -> 1 eased progress of the exit
 let zExitStart = Z_FAR
@@ -312,52 +317,49 @@ function isOverPortal(x, y) {
   return dx * dx + dy * dy <= 1
 }
 
+// Start the exit: we do not go back, we fly out of the zero.
+// The opening starts at the end of the tunnel that is currently drawn.
+function startExit() {
+  if (!started || exiting) return
+
+  held = false
+  exiting = true
+  exitTime = 0
+  exitK = 0
+  zExitStart = Math.min(Z_FAR, Math.max(EXIT_MIN_START, lastZLimit))
+  zEnd = zExitStart
+}
+
 canvas.addEventListener("pointerdown", e => {
   updatePointer(e)
 
-  if (held || exiting || finished || appear < 0.85) return
-  if (!isOverPortal(pointerX, pointerY)) return
+  if (exiting || finished) return
 
-  activePointer = e.pointerId
-  try { canvas.setPointerCapture(e.pointerId) } catch (_) { }
+  // 1st click: on the zero -> fly into the tunnel
+  if (!started) {
+    if (appear < 0.85) return
+    if (!isOverPortal(pointerX, pointerY)) return
 
-  held = true
-  started = true
-  startTunnel()
-})
-
-canvas.addEventListener("pointermove", e => {
-  if (activePointer === null || e.pointerId === activePointer) updatePointer(e)
-})
-
-function release(e) {
-  if (!held) return
-  if (e && e.pointerId !== undefined && e.pointerId !== activePointer) return
-
-  held = false
-  activePointer = null
-
-  // Released: we do not go back, we fly out of the zero.
-  // The opening starts at the end of the tunnel that is currently drawn.
-  if (started && !exiting) {
-    exiting = true
-    exitTime = 0
-    exitK = 0
-    zExitStart = Math.min(Z_FAR, Math.max(EXIT_MIN_START, lastZLimit))
-    zEnd = zExitStart
+    held = true
+    started = true
+    flightTime = 0
+    startTunnel()
+    return
   }
-}
 
-canvas.addEventListener("pointerup", release)
-canvas.addEventListener("pointercancel", release)
-window.addEventListener("pointerup", release)
-window.addEventListener("pointercancel", release)
-window.addEventListener("blur", () => release())
+  // 2nd click (anywhere) -> fly out of the tunnel
+  if (flightTime < MIN_FLIGHT_TIME) return
+  startExit()
+})
+
+canvas.addEventListener("pointermove", updatePointer)
 
 /* ---------- simulation --------------------------------------------------- */
 
 function step(dt) {
   introClock += dt
+
+  if (started) flightTime += dt
 
   // birth: the zero starts to appear
   if (!birthPlayed && introClock >= INTRO_DELAY) {
